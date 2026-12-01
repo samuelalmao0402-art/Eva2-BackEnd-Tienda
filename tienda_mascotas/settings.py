@@ -11,7 +11,7 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 """
 
 from pathlib import Path
-
+from datetime import timedelta
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -39,6 +39,8 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'rest_framework.authtoken',
+    'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
     'tienda_mascotasapp',
 ]
 
@@ -118,9 +120,9 @@ PASSWORD_HASHERS = [
 # Internationalization
 # https://docs.djangoproject.com/en/5.0/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'es-cl'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'America/Santiago'
 
 USE_I18N = True
 
@@ -140,10 +142,47 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
 }
 AUTH_USER_MODEL = 'tienda_mascotasapp.Usuario'
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),  # Volver a dejar en 5 minutos desppues de las pruebas 
+    "REFRESH_TOKEN_LIFETIME": timedelta(hours=8),
+    "ROTATE_REFRESH_TOKENS": True,
+    # Revocar el Refresh anterior al renovarlo
+    "BLACKLIST_AFTER_ROTATION": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+
+# Sesiones almacenadas en la base de datos
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
+
+# Duración de la sesión: 60 minutos Si se quiere modificar y configurarlo a la realidad tienen que ser 28800 = 8 horas 
+SESSION_COOKIE_AGE = 3600
+
+# Cookie no accesible desde JavaScript # Cambiar si quieres utilizar document.cookie de JS
+SESSION_COOKIE_HTTPONLY = True
+
+# Protección contra solicitudes externas
+SESSION_COOKIE_SAMESITE = "Lax"
+
+# En desarrollo local utilizamos HTTP
+SESSION_COOKIE_SECURE = False
+
+# Renovación de la cookie desactivada por petición
+SESSION_SAVE_EVERY_REQUEST = False
+
+# Persistencia se la sesion aunque se cierre el navegador
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False
+
+CSRF_COOKIE_HTTPONLY = True
+
+CSRF_COOKIE_SAMESITE = "Lax"
+
+# En producción con HTTPS debe configurarse como True
+CSRF_COOKIE_SECURE = False

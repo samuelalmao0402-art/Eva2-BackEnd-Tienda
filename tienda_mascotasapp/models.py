@@ -13,7 +13,7 @@ class Usuario(AbstractUser):
     email = models.EmailField(unique=True)
     
     # Campos adicionales necesarios para el registro y perfil de los clientes
-    rut = models.CharField(max_length=12, unique=True, null=True, blank=True)
+    rut = models.CharField(max_length=10, unique=True, null=True, blank=True)
     telefono = models.CharField(max_length=15, null=True, blank=True)
     direccion = models.CharField(max_length=255, null=True, blank=True)
 
@@ -89,7 +89,7 @@ class Venta(models.Model):
         ('Delivery', 'ENTREGA A DOMICILIO'),
         ('Presencial','RETIRO EN SUCURSAL' )
     ]
-    entrega = models.CharField(max_length=20, choices=t_entrega)
+    entrega = models.CharField(max_length=20, choices=t_entrega, default='Presencial')
 
 class DetalleVenta(models.Model):
     venta = models.ForeignKey(Venta, on_delete=models.CASCADE)
@@ -99,5 +99,3 @@ class DetalleVenta(models.Model):
     # Se cambio IntergerField por PositiveIntergerField para validar que ningun producto sea negativos 
     #ya que con interger son todos los numeros enteros entonces se puede ingresar numeros negativos 
     # si no se realiza una validacion por ende aplicamos este formato de la bd y ademas un condicional para validar 
-
-

@@ -1,123 +1,210 @@
 #Importacion de frameworws de seguridad para django e implmentacion de APIs e implementacion del metodo GET,POST,PUT,DELETE
-from django.shortcuts import render, redirect, get_object_or_404
-from django.http import HttpResponse
+import re 
+from django.shortcuts import render, get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework import status, permissions
-from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
-from rest_framework.authentication import TokenAuthentication
-from rest_framework.authentication import authenticate
-from rest_framework.authtoken.models import Token
+from rest_framework.permissions import AllowAny, IsAuthenticated
+#from rest_framework.authentication import TokenAuthentication
+#from rest_framework.authentication import authenticate
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework.authentication import BaseAuthentication, SessionAuthentication
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.authentication import JWTAuthentication
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
-from django.contrib.auth import authenticate
+from django.contrib.auth import login, logout
 from django.utils import timezone
 from datetime import datetime
 # Importacion de funciones en models 
-from .models import Cliente
-from .models import Producto
-from .models import Venta
-from .models import DetalleVenta
-from .models import Stock
-from .models import Usuario
-from .models import CarritoCompra, ItemCarrito
+from .models import( 
+    Cliente, 
+    CarritoCompra, 
+    ItemCarrito, 
+    Usuario, 
+    Producto, 
+    Stock, 
+    Venta, 
+    DetalleVenta)
 
+from .proteccion_vista import sesion_requerida
+from .permisos import EsAdministrador, EsCliente
 
 def login_view(request):
     return render(request, 'tienda_mascotasapp/login.html')
 
+@sesion_requerida
 def inicio(request):
     return render(request, 'tienda_mascotasapp/inicio.html')
 
+@sesion_requerida
 #Logica de Producto
 def ingresar_producto(request):
     return render(request, 'tienda_mascotasapp/ingresar_prod.html')
-        
+
+@sesion_requerida
 def ver_producto(request):
     return render(request, 'tienda_mascotasapp/ver_prod.html')
 
-
+@sesion_requerida
 def actualizar_producto(request, id):
     # Ahora la función acepta el 'id' que le envía la URL
     return render(request, 'tienda_mascotasapp/editar_prod.html')
 
+@sesion_requerida
 def catalogo_view(request):
     return render(request, 'tienda_mascotasapp/catalogo.html')
 
+@sesion_requerida
 def catalogo_detalle_view(request, id):
     return render(request, 'tienda_mascotasapp/catalogo_detalle.html', {'producto_id': id})
 
+@sesion_requerida
 def carrito_view(request):
     return render(request, 'tienda_mascotasapp/carrito.html')
 
+@sesion_requerida
 def checkout_view(request):
     return render(request, 'tienda_mascotasapp/checkout.html')
 
+@sesion_requerida
 def compra_exitosa_view(request, id):
     return render(request, 'tienda_mascotasapp/compra_exitosa.html', {'venta_id': id})
 
+@sesion_requerida
 def mis_compras_view(request):
     return render(request, 'tienda_mascotasapp/mis_compras.html')
 
+@sesion_requerida
 # --- Vista de Detalle de Compra (Cliente) ---
 def detalle_compra_view(request, id):
     return render(request, 'tienda_mascotasapp/detalle_compra.html', {'venta_id': id})
 
+@sesion_requerida
 def ingresar_cliente(request):
     return render(request, 'tienda_mascotasapp/ingresar_cli.html')
 
+@sesion_requerida
 def ver_cliente(request):
     return render(request, 'tienda_mascotasapp/ver_cli.html')
 
+@sesion_requerida
 # Logica de Stock
 def ver_stock(request):
     return render(request, 'tienda_mascotasapp/lstock.html')
 
+@sesion_requerida
 def actualizar_stock(request, id):
     return render(request, 'tienda_mascotasapp/actualizar_stock.html')
 
+@sesion_requerida
 def ver_ventas(request):
     return render(request, 'tienda_mascotasapp/ver_ventas.html')
 
+@sesion_requerida
 def ver_detalle_venta(request, id):
     return render(request, 'tienda_mascotasapp/ver_detalle_venta.html', {'venta_id': id})
 
 #LOGICA DE NEGOCIO Y APIS APLICADAS
 
 #APIS LOGIN --> REUTILIZAR LA DEL PROFE
+class SessionJWTAuthentication(BaseAuthentication):
+
+    def authenticate(self, request):
+        access = request.session.get('access')
+        refresh = request.session.get('refresh')
+
+
+        if not access and not refresh:
+            return None
+        if not access or not refresh:
+            request.session.flush()
+            raise AuthenticationFailed("Sesion expirada inicia sesion nuevamente")
+        
+        SessionAuthentication().enforce_csrf(request)
+        jwt_auth = JWTAuthentication()
+
+        try:
+
+            validated_token = jwt_auth.get_validated_token(access)
+
+        except TokenError:
+            try:
+                tokens = TokenRefreshSerializer(data={"refresh": refresh})
+                tokens.is_valid(raise_exception=True)
+
+
+                nuevo_token = tokens.validated_data
+
+                request.session["access"] = nuevo_token["access"]
+
+                if "refresh" in nuevo_token:
+                    request.session["refresh"] = nuevo_token["refresh"]
+
+                validated_token = jwt_auth.get_validated_token(
+                    request.session["access"]
+                )
+
+            except Exception:
+                request.session.flush()
+                raise AuthenticationFailed("Sesion expirada inicia sesion nuevamente")
+            
+        try:
+            usuario = jwt_auth.get_user(validated_token)
+
+            if not usuario.is_active:
+                request.session.flush()
+                raise AuthenticationFailed("Usuario Desactivado.")
+            
+        except AuthenticationFailed:
+            request.session.flush()
+            raise
+        return (usuario,validated_token)
+
 class LoginAPIView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
-        email = request.data.get('email')
-        password = request.data.get('password')
+        email = str(request.data.get("email") or "").strip().lower()
+        password = request.data.get("password")
 
+        # 1. Validar que vengan ambos campos
         if not email or not password:
-            return Response({
-                'error': 'Debe ingresar el correo y la contraseña.'
-            }, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "Debe ingresar el correo y la contraseña."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        # 1. Buscamos al usuario directamente en tu tabla personalizada (por username o email)
-        usuario = Usuario.objects.filter(username=email).first()
-        if not usuario:
-            usuario = Usuario.objects.filter(email=email).first()
+        # 2. Buscar exclusivamente por correo electrónico
+        usuario = Usuario.objects.filter(email__iexact=email).first()
 
-        # 2. Verificamos que el usuario exista y que la contraseña encriptada coincida
+        # 3. Verificar existencia del usuario y contraseña encriptada
         if not usuario or not usuario.check_password(password):
-            return Response({
-                'error': 'Credenciales inválidas. Verifique su correo y contraseña.'
-            }, status=status.HTTP_401_UNAUTHORIZED)
+            return Response(
+                {"error": "Credenciales inválidas. Verifique su correo y contraseña."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
 
-        # 3. Verificar si el usuario está activo
+        # 4. Verificar si la cuenta está activa
         if not usuario.is_active:
-            return Response({
-                'error': 'Esta cuenta se encuentra desactivada.'
-            }, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {"error": "Esta cuenta se encuentra desactivada."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
-        # 4. Obtener o crear el Token de acceso para la API REST
-        token, created = Token.objects.get_or_create(user=usuario)
-        
-        # 5. Determinar los privilegios y rol para la respuesta
+        # 5. Generar tokens y abrir sesión Django de 30 minutos (1800 s)
+        refresh = RefreshToken.for_user(usuario)
+        access_token = str(refresh.access_token)
+        refresh_token = str(refresh)
+
+        request.session.flush()
+        login(request, usuario)
+        request.session["access"] = access_token
+        request.session["refresh"] = refresh_token
+        request.session.set_expiry(3600)
         es_admin = usuario.is_staff or usuario.is_superuser
         
         # Si es superusuario de Django, forzamos el rol 'admin' para el frontend
@@ -127,34 +214,45 @@ class LoginAPIView(APIView):
             # Si es cliente normal, usamos su rol guardado (o 'cliente' por defecto)
             rol_usuario = usuario.roles if hasattr(usuario, 'roles') and usuario.roles else 'cliente'
 
-        return Response({
-            'mensaje': '¡Inicio de sesión exitoso!',
-            'token': token.key,
-            'email': usuario.email if hasattr(usuario, 'email') and usuario.email else usuario.username, 
-            'es_admin': es_admin,
-            'roles': rol_usuario
-        }, status=status.HTTP_200_OK)
+        return Response(
+            {  "mensaje": "¡Inicio de sesión exitoso!",
+                "access": access_token,
+                "refresh": refresh_token,
+                "email": usuario.email,
+                "es_admin": es_admin,
+                "roles": rol_usuario,
+            },status=status.HTTP_200_OK,)
     
 # API CERRAR SESION
 class LogoutAPIView(APIView):
-    authentication_classes = [TokenAuthentication]
+    authentication_classes = [JWTAuthentication, SessionJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        refresh_token = request.data.get("refresh") or request.session.get("refresh")
+
+        if not refresh_token:
+            return Response(
+                {"error": "No se encontró un token de sesión activa para cerrar."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         try:
-            # 1. Obtener y eliminar el token asociado a la sesión del usuario
-            token = Token.objects.get(user=request.user)
-            token.delete()
+            token = RefreshToken(refresh_token)
+            token.blacklist()
+        except TokenError:
+            return Response(
+                {"error": "El token ya no es válido o ya fue invalidado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-            return Response({
-                'mensaje': 'Sesión cerrada exitosamente.'
-            }, status=status.HTTP_200_OK)
+        request.session.flush()
+        logout(request)
 
-        except Token.DoesNotExist:
-            return Response({
-                'error': 'No se encontró una sesión activa para este usuario.'
-            }, status=status.HTTP_400_BAD_REQUEST)
-
+        return Response(
+            {"mensaje": "Sesión cerrada exitosamente."},
+            status=status.HTTP_200_OK,
+        )
 # FUNCIONES GENERALES DE ADIM CON APIS 
 
 
@@ -162,8 +260,8 @@ class LogoutAPIView(APIView):
 
 class ProductosApiView(APIView):
 
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser] # Cambiar por una funcion implementada para que sea administrador por rol
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [EsAdministrador] # Cambiar por una funcion implementada para que sea administrador por rol
     
     # GET PARA MOSTRAR TODOS LOS PRODUCTOS CON ALL
     def get(self,request):
@@ -222,18 +320,24 @@ class ProductosApiView(APIView):
             try:
                 # Convertimos el texto (ej: "2026-11-22") a un objeto de fecha
                 fecha_obj = datetime.strptime(fecha_venc, '%Y-%m-%d').date()
-                año_actual = datetime.now().year
+                hoy = timezone.localdate()
+                try:#Ajustamos la fecha para agregar un limite de vigencia segun la investigacion los productos de animales tienen una vigencia maxima de 5 a 6 años
+                    fecha_max = hoy.replace(year=hoy.year + 6)
+                except ValueError as v:
+                    fecha_max = hoy.replace(year=hoy.year + 6, day=28)
 
-                # Bloqueamos años del pasado
-                if fecha_obj.year < año_actual:
+                if fecha_obj.year < hoy.year:
                     return Response({
                         'error': 'La fecha de vencimiento no puede ser de un año pasado.'
                     }, status=status.HTTP_400_BAD_REQUEST)
+
+                if fecha_obj < hoy:
+                    return Response({'error': 'No se pueden agregar productos que hayan vencido el dia anterior'},status=status.HTTP_400_BAD_REQUEST)
                 
                 # Bloqueamos años exagerados (ajusta el 2100 según el límite que consideres lógico)
-                if fecha_obj.year > 2100:
+                if fecha_obj.year > fecha_max.year:
                     return Response({
-                        'error': 'El año ingresado es demasiado lejano. Por favor, ingresa una fecha adecuada para nuestro siglo.'
+                        'error': 'El año ingresado es demasiado lejano. Por favor, ingresa adecuada, los producto de mascotas tienen una vigencia de 5 años.'
                     }, status=status.HTTP_400_BAD_REQUEST)
 
             except ValueError:
@@ -283,8 +387,8 @@ class ProductosApiView(APIView):
 
 #GET PARA CONSULTAR UN PRODUCTO EN ESPECIFICO POR ID ESTA FUNCION SERA EXCLUSIVA PARA ADMIN
 class ProductoDetalleApiView(APIView):
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser]# Cambiar por una funcion implementada para que sea administrador por rol
+    authentication_classes = [SessionJWTAuthentication, JWTAuthentication]
+    permission_classes = [EsAdministrador]# Cambiar por una funcion implementada para que sea administrador por rol
 
     def get(self,request, id):
     
@@ -337,27 +441,41 @@ class ProductoDetalleApiView(APIView):
                 'error': 'los precios de venta y costo no pueden ser menores a 0 en el registro'
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # 3. NUEVA VALIDACIÓN: Control de Fechas de Vencimiento para la actualización
+        # 3. NUEVA VALIDACIÓN: Control de Fechas de Vencimiento
         if fecha_venc:
             try:
+                # Convertimos el texto (ej: "2026-11-22") a un objeto de fecha
                 fecha_obj = datetime.strptime(fecha_venc, '%Y-%m-%d').date()
-                año_actual = datetime.now().year
+                hoy = timezone.localdate()
+                #Ajustamos la fecha para agregar un limite de vigencia segun la investigacion los productos de animales tienen una vigencia maxima de 5 a 6 años
+                #Asi evitamos agregar fechas en el codigo siempre como 2100 y dejarlas asi para ello optimizamos y dejamos el margen de esos años para el limite de vencimieto 
+                #Cada año se renovara es deciar 2026 + 6 años y asi al año siguiente.
+                try:
+                    fecha_max = hoy.replace(year=hoy.year + 6)
+                except ValueError:
+                    fecha_max = hoy.replace(year=hoy.year + 6, day=28)
 
-                if fecha_obj.year < año_actual:
+                #Bloqueamos productos que vencieran el año pasado
+                if fecha_obj.year < hoy.year:
                     return Response({
                         'error': 'La fecha de vencimiento no puede ser de un año pasado.'
                     }, status=status.HTTP_400_BAD_REQUEST)
-                
-                if fecha_obj.year > 2100:
+
+                # Bloqueamos productos que hayan venvido ese dia o el dia pasado
+                if fecha_obj < hoy:
+                    return Response({'error': 'No se pueden agregar productos que hayan vencido el dia anterior'},status=status.HTTP_400_BAD_REQUEST)
+
+                # Bloqueamos años exagerados (ajusta el 2100 según el límite que consideres lógico)
+                if fecha_obj.year > fecha_max.year:
                     return Response({
-                        'error': 'El año ingresado es demasiado lejano. Por favor, ingresa una fecha adecuada para nuestro siglo.'
+                        'error': 'El año ingresado es demasiado lejano. Por favor, ingresa adecuada, los producto de mascotas tienen una vigencia maxima de 6 años.'
                     }, status=status.HTTP_400_BAD_REQUEST)
 
             except ValueError:
                 return Response({
                     'error': 'Formato de fecha inválido. Utiliza el formato correcto.'
                 }, status=status.HTTP_400_BAD_REQUEST)
-
+        
         # 4. SOLUCIÓN DE NOMBRE REPETIDO: Agregamos .exclude(id=id) para que te permita guardar si no cambiaste el nombre
         if Producto.objects.filter(nombre_producto__iexact=nombre_producto).exclude(id=id).exists():
             return Response({
@@ -413,8 +531,8 @@ class ProductoDetalleApiView(APIView):
 #APIS CLIENTE PARA ADMIN
 
 class ClienteApiView(APIView):# implementar para registro /  hablar con tobal
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser]# Cambiar por una funcion implementada para que sea administrador 
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [EsAdministrador]# Cambiar por una funcion implementada para que sea administrador 
 
     # GET: FUNCION PARA VER A TODOS LOS CLIENTES REGISTRADOS EN EL SISTEMA O QUE SE ENCUENTREN RELACIONADOS 
     # A UNA VENTA O COMPRA, FUNCION EXCLUSIVA DE ADMIN 
@@ -438,8 +556,8 @@ class ClienteApiView(APIView):# implementar para registro /  hablar con tobal
 
 
 class ClienteDetalleApiView(APIView):
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser]# Cambiar por una funcion implementada para que sea administrador 
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [EsAdministrador]# Cambiar por una funcion implementada para que sea administrador 
 
     # GET: FUNCION PARA BUSCAR UN CLIENTE EN ESPECIFICO POR MEDIO DE LA ID 
 
@@ -460,8 +578,8 @@ class ClienteDetalleApiView(APIView):
 #APIS STOCK PARA ADMIN 
 
 class StockApiView(APIView):
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser] 
+    authentication_classes = [SessionJWTAuthentication, JWTAuthentication]
+    permission_classes = [EsAdministrador] 
 
     def get(self,request):
         stocks = Stock.objects.all().order_by('-producto_id')
@@ -479,8 +597,8 @@ class StockApiView(APIView):
         return Response(stock_datos, status=status.HTTP_200_OK)
 
 class StockDetalleApiView(APIView):
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [EsAdministrador]
 
     def get(self, request, id):
         stock1 = get_object_or_404(Stock, id=id)
@@ -542,8 +660,8 @@ class StockDetalleApiView(APIView):
 #APIS DE VENTA PARA ADMIN 
 
 class VentaApiView(APIView):
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [SessionJWTAuthentication, JWTAuthentication]
+    permission_classes = [EsAdministrador]
 
     def get(self, request):
 
@@ -566,12 +684,9 @@ class VentaApiView(APIView):
 
         return Response(ventas_datos, status=status.HTTP_200_OK)
 
-
-
-
 class DetalleVentaApiView(APIView):
-    authentication_classes = [TokenAuthentication]
-    permission_classes = [IsAdminUser]
+    authentication_classes = [SessionJWTAuthentication, JWTAuthentication]
+    permission_classes = [EsAdministrador]
 
     def get(self, request, id):
         # 1. Buscamos la venta específica
@@ -610,7 +725,6 @@ class DetalleVentaApiView(APIView):
 
 # FUNCIONES GENERALES DE CLIENTE CON APIS 
 
-
 # Funcion de registro para cliente 
 class RegistroApiView(APIView):
     permission_classes = [AllowAny]
@@ -627,13 +741,22 @@ class RegistroApiView(APIView):
             return Response({
                 'error': 'Los campos de cliente no pueden estar vacios, rellenalos'
             }, status=status.HTTP_400_BAD_REQUEST)
-            
-        # NUEVA VALIDACIÓN: Comprobamos que el RUT tenga entre 9 y 10 caracteres
-        if len(rut) < 9 or len(rut) > 10:
-            return Response({
-                'error': 'El RUT ingresado no es válido. Debe tener entre 9 y 10 caracteres (incluyendo el guion).'
-            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Validamos que al rut no se le puedan ingresar letras ni al inicio o al medio solo se admite la (K) al final por identificador
+        # Ademas tampoco se pueden agregar comillas, espacios, o digitos como +  o ?. 
+        rut_limpio = str(rut or '').strip()
+        if not re.match(r'^(?=.{8,10}$)[0-9.]+-?[0-9kK]$', rut_limpio):
+            return Response(
+                {'error': 'RUT o ID de Cliente Invalido, No agregues letras y verifica los espacios.'},
+                status=status.HTTP_400_BAD_REQUEST,)
+                    
 
+        # NUEVA VALIDACIÓN: Comprobamos que el RUT tenga 10 caracteres maximos lo adecuamos a la bd y al sistema maximos de 10 caracteres en el sistema chileno.
+        if not (len(rut_limpio) <= 10):
+            return Response({
+                'error': 'El RUT ingresado no es válido. Debe tener 10 caracteres (incluyendo el guion).'
+            }, status=status.HTTP_400_BAD_REQUEST)
+    
         # CON UN LEN RECORREMOS EL ESCRITO Y COMPROBAMOS QUE LA CANTIDAD DE CARACTERES NO SEA MENOR A 10
         if len(password_plana) < 10:
             return Response({
@@ -696,7 +819,8 @@ class RegistroApiView(APIView):
 
 # 1. CatalogoProductoApiView --> productos de manera general
 class CatalogoProductoApiView(APIView):
-    permission_classes = [permissions.AllowAny]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated, EsCliente]
 
     def get(self, request):
         nombre_producto = request.query_params.get('nombre_producto', None)
@@ -729,7 +853,8 @@ class CatalogoProductoApiView(APIView):
 
 # 2. CatalogoDetalleApiView --> buscar un producto especifico
 class CatalogoDetalleApiView(APIView):
-    permission_classes = [permissions.AllowAny]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated, EsCliente]
 
     def get(self, request, pk):
         producto = get_object_or_404(Producto, pk=pk, estado=True)
@@ -752,7 +877,8 @@ class CatalogoDetalleApiView(APIView):
 
 # 3. CarritoApiView --> para ver el carrito de compras
 class CarritoApiView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated, EsCliente]
 
     def get(self, request):
         cliente = get_object_or_404(Cliente, usuario=request.user)
@@ -786,7 +912,8 @@ class CarritoApiView(APIView):
 
 # 4. ItemCarritoApiView --> agregar / modificar compras de productos
 class ItemCarritoApiView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated, EsCliente]
 
     def post(self, request):
         # EXTRACCIÓN Y VALIDACIÓN MANUAL (Reemplazo del Serializer)
@@ -841,7 +968,8 @@ class ItemCarritoApiView(APIView):
 
 # 5. RegistrarCompraApiView --> crea la cabecera de la venta
 class RegistrarCompraApiView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated, EsCliente]
 
     def post(self, request):
         cliente = get_object_or_404(Cliente, usuario=request.user)
@@ -874,7 +1002,8 @@ class RegistrarCompraApiView(APIView):
 
 # 6. FinalizarCompraApiView --> Para finalizar, descontar stock y limpiar carrito
 class FinalizarCompraApiView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated, EsCliente]
 
     @transaction.atomic
     def post(self, request, venta_id):
@@ -918,7 +1047,8 @@ class FinalizarCompraApiView(APIView):
 
 # 7. DetalleCompraApiView --> ver la compra o compras realizadas
 class DetalleCompraApiView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = [SessionJWTAuthentication,JWTAuthentication]
+    permission_classes = [permissions.IsAuthenticated, EsCliente]
 
     def get(self, request, pk=None):
         cliente = get_object_or_404(Cliente, usuario=request.user)
@@ -959,4 +1089,4 @@ class DetalleCompraApiView(APIView):
                 'metodo_pago': v.metodo_pago
             })
             
-        return Response(data_ventas, status=status.HTTP_200_OK)
+        return Response(data_ventas, status=status.HTTP_200_OK) 
