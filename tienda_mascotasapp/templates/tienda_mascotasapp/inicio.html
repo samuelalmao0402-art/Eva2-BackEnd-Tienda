@@ -54,7 +54,11 @@
         .icon-clientes { background-color: #cff4fc; color: #0dcaf0; }
     </style>
 </head>
-<body>
+<body data-es-admin="{% if user.is_staff or user.is_superuser or user.roles == 'admin' %}true{% else %}false{% endif %}"
+      data-catalogo-url="{% url 'catalogo' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-login-url="{% url 'login' %}">
+    {% csrf_token %}
 
     <!-- Navegación Admin Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
@@ -155,37 +159,30 @@
 
     <!-- Lógica de Seguridad -->
     <script>
-        document.addEventListener("DOMContentLoaded", () => {
-            verificarAccesoAdmin();
-        });
-
-        function verificarAccesoAdmin() {
-            const token = localStorage.getItem('token');
-            const rol = localStorage.getItem('rol');
-
-            // Si no hay token o el rol NO es admin, lo expulsamos al login
-            if (!token || rol !== 'admin') {
-                alert("Acceso denegado. Área exclusiva para administradores.");
-                window.location.href = '/login/';
-            }
+        // El decorador sesion_requerida valida la sesión en Django.
+        // Esta redirección solo orienta la navegación según el rol.
+        if (document.body.dataset.esAdmin !== 'true') {
+            window.location.replace(document.body.dataset.catalogoUrl);
         }
 
         async function cerrarSesion() {
-            const token = localStorage.getItem('token');
-            if (token) {
-                try {
-                    await fetch('/api/logout/', {
-                        method: 'POST',
-                        headers: { 'Authorization': `Token ${token}` }
-                    });
-                } catch (e) {
-                    console.error("Error al cerrar sesión en el backend", e);
+            const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
+            try {
+                const response = await fetch(document.body.dataset.logoutUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'X-CSRFToken': csrfToken }
+                });
+                if (!response.ok) {
+                    const data = await response.json().catch(() => ({}));
+                    alert(data.error || data.detail || 'No se pudo cerrar la sesión. Inténtalo nuevamente.');
+                    return;
                 }
+                window.location.replace(document.body.dataset.loginUrl);
+            } catch (error) {
+                console.error('Error al cerrar sesión:', error);
+                alert('No se pudo conectar con el servidor para cerrar la sesión.');
             }
-            // Limpiamos los datos locales y redirigimos
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
         }
     </script>
     

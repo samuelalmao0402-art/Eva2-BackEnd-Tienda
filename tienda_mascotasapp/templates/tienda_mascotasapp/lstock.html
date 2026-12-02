@@ -42,7 +42,14 @@
         .text-pet { color: #ff7b54; }
     </style>
 </head>
-<body>
+<body data-es-admin="{% if user.is_staff or user.is_superuser or user.roles == 'admin' %}true{% else %}false{% endif %}"
+      data-catalogo-url="{% url 'catalogo' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-login-url="{% url 'login' %}"
+      data-stock-url="{% url 'lstock' %}"
+      data-api-stock="{% url 'api_stock' %}"
+      data-editar-stock="{% url 'actualizar_stock' 0 %}">
+    {% csrf_token %}
 
     <!-- Navegación Admin Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
@@ -114,79 +121,114 @@
 
     <!-- Lógica de conexión con la API -->
     <script>
-        const token = localStorage.getItem('token');
-        const rol = localStorage.getItem('rol');
+        // Django comprueba la sesión; la API comprueba el permiso de administrador.
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
-        document.addEventListener("DOMContentLoaded", () => {
-            if (!token || rol !== 'admin') {
-                alert("Acceso denegado. Área exclusiva para administradores.");
-                window.location.href = '/login/';
-                return;
+        function accesoAdmin() {
+            if (rutas.esAdmin !== 'true') {
+                window.location.replace(rutas.catalogoUrl);
+                return false;
             }
-            cargarInventario();
-        });
+            return true;
+        }
+
+        async function solicitar(url, method = 'GET', payload) {
+            const headers = { 'Accept': 'application/json' };
+            const options = { method, credentials: 'same-origin', headers };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            if (payload !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(payload);
+            }
+            const response = await fetch(url, options);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
+                }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
+        const tbody = document.getElementById('tabla-stock-body');
+
+        function mensajeTabla(mensaje, clase) {
+            tbody.replaceChildren();
+            const td = tbody.insertRow().insertCell();
+            td.colSpan = 6;
+            td.className = clase + ' py-5';
+            td.textContent = mensaje;
+        }
+
+        function celda(tr, texto, clase) {
+            const td = tr.insertCell();
+            td.className = clase;
+            td.textContent = texto;
+            return td;
+        }
 
         async function cargarInventario() {
-            const tbody = document.getElementById('tabla-stock-body');
-
             try {
-                const response = await fetch('/api/stock/', {
-                    method: 'GET',
-                    headers: { 'Authorization': `Token ${token}` }
-                });
-
-                if (!response.ok) throw new Error("Error al cargar el inventario.");
-
-                const productos = await response.json();
-                tbody.innerHTML = '';
-
-                if (productos.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="6" class="py-5 text-muted"><i class="fa-solid fa-box-open fs-1 mb-3 opacity-25"></i><br>No hay productos registrados en el sistema.</td></tr>';
+                const productos = await solicitar(rutas.apiStock);
+                if (!Array.isArray(productos)) throw new Error('Respuesta de inventario inválida.');
+                tbody.replaceChildren();
+                if (!productos.length) {
+                    mensajeTabla('No hay productos registrados en el inventario.', 'text-muted');
                     return;
                 }
-
-                productos.forEach(prod => {
-                    let alertaHtml = '';
-                    let stockClass = 'fw-bold fs-5 ';
-                    
-                    if (prod.stock <= 0) {
+                for (const prod of productos) {
+                    const id = Number(prod.id);
+                    const stock = Number(prod.stock);
+                    const minimo = Number(prod.stock_min);
+                    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(stock) || stock < 0 || !Number.isInteger(minimo) || minimo < 1) {
+                        throw new Error('El servidor devolvió un registro de stock inválido.');
+                    }
+                    let alertaHtml, color;
+                    if (stock === 0) {
                         alertaHtml = '<span class="badge bg-danger rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-circle-xmark me-1"></i>Agotado</span>';
-                        stockClass += 'text-danger';
-                    } else if (prod.stock <= prod.stock_min) {
+                        color = 'text-danger';
+                    } else if (stock <= minimo) {
                         alertaHtml = '<span class="badge bg-warning text-dark rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-triangle-exclamation me-1"></i>Crítico</span>';
-                        stockClass += 'text-warning';
+                        color = 'text-warning';
                     } else {
                         alertaHtml = '<span class="badge bg-success rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-check-circle me-1"></i>Óptimo</span>';
-                        stockClass += 'text-success';
+                        color = 'text-success';
                     }
-
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td class="fw-bold text-muted bg-light border-end">#${prod.id}</td>
-                        <td class="text-start fw-bold text-dark py-3 ps-3"><i class="fa-solid fa-tag text-pet opacity-50 me-2"></i>${prod.nombre_producto}</td>
-                        <td class="text-muted">${prod.stock_min} un.</td>
-                        <td class="${stockClass}">${prod.stock}</td>
-                        <td>${alertaHtml}</td>
-                        <td class="pe-4">
-                            <a href="/actualizar_stock/${prod.id}/" class="btn btn-sm btn-pet fw-bold shadow-sm px-3">
-                                <i class="fa-solid fa-boxes-packing me-1"></i> Reponer
-                            </a>
-                        </td>
-                    `;
-                    tbody.appendChild(tr);
-                });
-
+                    const tr = tbody.insertRow();
+                    celda(tr, `#${id}`, 'fw-bold text-muted bg-light border-end');
+                    const nombre = celda(tr, prod.nombre_producto, 'text-start fw-bold text-dark py-3 ps-3');
+                    const icono = document.createElement('i');
+                    icono.className = 'fa-solid fa-tag text-pet opacity-50 me-2';
+                    nombre.prepend(icono);
+                    celda(tr, `${minimo} un.`, 'text-muted');
+                    celda(tr, stock, 'fw-bold fs-5 ' + color);
+                    tr.insertCell().innerHTML = alertaHtml;
+                    const accion = tr.insertCell();
+                    accion.className = 'pe-4';
+                    const enlace = document.createElement('a');
+                    enlace.href = rutas.editarStock.replace(/0\/$/, `${id}/`);
+                    enlace.className = 'btn btn-sm btn-pet fw-bold shadow-sm px-3';
+                    enlace.innerHTML = '<i class="fa-solid fa-boxes-packing me-1"></i> Reponer';
+                    accion.append(enlace);
+                }
             } catch (error) {
-                console.error(error);
-                tbody.innerHTML = '<tr><td colspan="6" class="text-danger py-5"><i class="fa-solid fa-triangle-exclamation me-2"></i>Error al conectar con la API.</td></tr>';
+                mensajeTabla(error.message || 'No se pudo cargar el inventario.', 'text-danger');
             }
         }
 
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
-        }
+        if (accesoAdmin()) cargarInventario();
     </script>
     
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>

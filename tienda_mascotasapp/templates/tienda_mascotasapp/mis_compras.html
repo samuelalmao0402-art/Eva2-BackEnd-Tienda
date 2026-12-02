@@ -48,12 +48,15 @@
         .text-pet { color: #ff7b54; }
     </style>
 </head>
-<body>
+<body data-login-url="{% url 'login' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-compras-url="{% url 'api_mis_compras_lista' %}">
+    {% csrf_token %}
 
     <!-- Navegación Cliente Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold fs-4" href="/">
+            <a class="navbar-brand fw-bold fs-4" href="/catalogo/">
                 <i class="fa-solid fa-paw me-2"></i>Huellitas & Cía.
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
@@ -101,37 +104,68 @@
 
     <!-- Lógica de conexión con la API -->
     <script>
-        document.addEventListener('DOMContentLoaded', function() {
-            cargarMisCompras();
-        });
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
-        function cargarMisCompras() {
-            const token = localStorage.getItem('token');
-            
-            if (!token) {
-                window.location.href = '/login/';
-                return;
+        function escaparHTML(valor) {
+            const elemento = document.createElement('span');
+            elemento.textContent = String(valor ?? '');
+            return elemento.innerHTML;
+        }
+
+        async function solicitar(url, method = 'GET', cuerpo) {
+            const headers = { 'Accept': 'application/json' };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            const opciones = { method, credentials: 'same-origin', headers };
+            if (cuerpo !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                opciones.body = JSON.stringify(cuerpo);
             }
-
-            fetch('/api/mis_compras/', {
-                method: 'GET',
-                headers: {
-                    'Authorization': `Token ${token}`,
-                    'Content-Type': 'application/json'
+            const response = await fetch(url, opciones);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
                 }
-            })
-            .then(response => {
-                if (response.status === 401) {
-                    localStorage.removeItem('token');
-                    window.location.href = '/login/';
-                    throw new Error('Sesión expirada');
-                }
-                return response.json();
-            })
-            .then(data => {
-                const contenedor = document.getElementById('contenedor-compras');
-                contenedor.innerHTML = ''; 
+                throw new Error(mensaje);
+            }
+            return data;
+        }
 
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
+
+        function formatoFecha(valor) {
+            const partes = String(valor ?? '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : String(valor ?? '—');
+        }
+
+        function moneda(valor) {
+            if (valor === null || valor === undefined || valor === '') return '—';
+            const numero = Number(valor);
+            return Number.isFinite(numero) ? `$${numero.toLocaleString('es-CL', {maximumFractionDigits: 2})}` : '—';
+        }
+
+        function nombrePago(valor) {
+            return ({Debito:'Débito', Credito:'Crédito', Transferencia:'Transferencia bancaria'})[valor] || valor || '—';
+        }
+
+        document.addEventListener('DOMContentLoaded', cargarMisCompras);
+
+        async function cargarMisCompras() {
+            const contenedor = document.getElementById('contenedor-compras');
+            try {
+                const data = await solicitar(rutas.comprasUrl);
+                if (!Array.isArray(data)) throw new Error('Respuesta inesperada al consultar el historial.');
+                contenedor.innerHTML = '';
                 if (data.length === 0) {
                     contenedor.innerHTML = `
                         <div class="col-12 text-center py-5">
@@ -144,59 +178,49 @@
                         </div>`;
                     return;
                 }
-
+                const tarjetas = document.createDocumentFragment();
                 data.forEach(compra => {
-                    // Formatear precio y fecha
-                    const totalFormateado = Number(compra.total).toLocaleString('es-CL');
-                    const fechaFormateada = new Date(compra.fecha).toLocaleDateString('es-CL', {
-                        year: 'numeric', month: 'long', day: 'numeric'
-                    });
-
-                    const card = `
-                        <div class="col-md-6 col-lg-4">
-                            <div class="card card-pet h-100 d-flex flex-column">
-                                <div class="card-body p-4 d-flex flex-column">
-                                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-                                        <h5 class="card-title fw-bold text-dark mb-0">
-                                            <i class="fa-solid fa-hashtag text-muted me-1"></i>${compra.id_venta}
-                                        </h5>
-                                        <span class="badge bg-success rounded-pill px-3 py-2 shadow-sm">
-                                            <i class="fa-solid fa-check-circle me-1"></i>${compra.metodo_pago || 'Completada'}
-                                        </span>
-                                    </div>
-                                    
-                                    <p class="card-text text-secondary mb-2">
-                                        <i class="fa-regular fa-calendar-check me-2 opacity-75"></i>${fechaFormateada}
-                                    </p>
-                                    
-                                    <div class="mt-auto pt-3">
-                                        <h3 class="card-text fw-bold text-pet mb-3">$${totalFormateado}</h3>
-                                        <a href="/compra/${compra.id_venta}/" class="btn btn-pet w-100 fw-bold shadow-sm py-2">
-                                            <i class="fa-solid fa-eye me-2"></i> Ver Detalles
-                                        </a>
-                                    </div>
+                    const id = Number(compra.id_venta);
+                    if (!Number.isSafeInteger(id) || id <= 0) return;
+                    const columna = document.createElement('div');
+                    columna.className = 'col-md-6 col-lg-4';
+                    columna.innerHTML = `
+                        <div class="card card-pet h-100 d-flex flex-column">
+                            <div class="card-body p-4 d-flex flex-column">
+                                <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                    <h5 class="card-title fw-bold text-dark mb-0">
+                                        <i class="fa-solid fa-hashtag text-muted me-1"></i>${id}
+                                    </h5>
+                                    <span class="badge bg-secondary rounded-pill px-3 py-2 shadow-sm">
+                                        <i class="fa-solid fa-credit-card me-1"></i>${escaparHTML(nombrePago(compra.metodo_pago))}
+                                    </span>
+                                </div>
+                                <p class="card-text text-secondary mb-2">
+                                    <i class="fa-regular fa-calendar-check me-2 opacity-75"></i>${escaparHTML(formatoFecha(compra.fecha))}
+                                </p>
+                                <div class="mt-auto pt-3">
+                                    <h3 class="card-text fw-bold text-pet mb-3">${moneda(compra.total)}</h3>
+                                    <a href="/compra/${id}/" class="btn btn-pet w-100 fw-bold shadow-sm py-2">
+                                        <i class="fa-solid fa-eye me-2"></i> Ver Detalles
+                                    </a>
                                 </div>
                             </div>
-                        </div>
-                    `;
-                    contenedor.innerHTML += card;
+                        </div>`;
+                    tarjetas.appendChild(columna);
                 });
-            })
-            .catch(error => {
-                console.error('Error al cargar las compras:', error);
-                document.getElementById('contenedor-compras').innerHTML = `
+                if (!tarjetas.childNodes.length) throw new Error('No se encontraron órdenes con identificadores válidos.');
+                contenedor.appendChild(tarjetas);
+            } catch (error) {
+                contenedor.innerHTML = `
                     <div class="col-12 text-center py-5">
-                        <div class="alert alert-danger shadow-sm rounded-4 fs-5 p-4 border-0">
-                            <i class="fa-solid fa-triangle-exclamation me-2"></i> Hubo un error al cargar tu historial.
+                        <div class="alert alert-danger shadow-sm rounded-4 fs-5 p-4 border-0" role="alert">
+                            <i class="fa-solid fa-triangle-exclamation me-2"></i><span></span>
                         </div>
+                        <button type="button" class="btn btn-pet" id="reintentar-compras">Reintentar</button>
                     </div>`;
-            });
-        }
-
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
+                contenedor.querySelector('.alert span').textContent = error.message || 'Hubo un error al cargar tu historial.';
+                document.getElementById('reintentar-compras').addEventListener('click', cargarMisCompras);
+            }
         }
     </script>
     

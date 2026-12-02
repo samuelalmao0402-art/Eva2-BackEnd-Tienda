@@ -47,7 +47,13 @@
         }
     </style>
 </head>
-<body>
+<body data-es-admin="{% if user.is_staff or user.is_superuser or user.roles == 'admin' %}true{% else %}false{% endif %}"
+      data-catalogo-url="{% url 'catalogo' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-login-url="{% url 'login' %}"
+      data-productos-url="{% url 'ver_prod' %}"
+      data-api-productos="{% url 'api_producto' %}">
+    {% csrf_token %}
 
     <!-- Navegación Admin Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
@@ -93,11 +99,11 @@
                             <div class="row mb-4 bg-light p-4 rounded-4 shadow-sm border border-white">
                                 <div class="col-md-6 mb-3 mb-md-0">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-tag me-1"></i> Nombre del Producto</label>
-                                    <input type="text" id="nombre_producto" class="form-control form-control-lg border-0 shadow-sm" required>
+                                    <input type="text" id="nombre_producto" maxlength="50" class="form-control form-control-lg border-0 shadow-sm" required>
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-copyright me-1"></i> Marca</label>
-                                    <input type="text" id="marca" class="form-control form-control-lg border-0 shadow-sm" required>
+                                    <input type="text" id="marca" maxlength="30" class="form-control form-control-lg border-0 shadow-sm" required>
                                 </div>
                             </div>
 
@@ -121,11 +127,11 @@
                             <div class="row mb-5 align-items-end">
                                 <div class="col-md-4 mb-3 mb-md-0">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-money-bill-wave me-1"></i> Precio Costo ($)</label>
-                                    <input type="number" id="precio_costo" class="form-control form-control-lg shadow-sm font-monospace text-end" required min="0">
+                                    <input type="number" id="precio_costo" class="form-control form-control-lg shadow-sm font-monospace text-end" required min="0" max="99999999.99" step="0.01">
                                 </div>
                                 <div class="col-md-4 mb-3 mb-md-0">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-hand-holding-dollar me-1 text-success"></i> Precio Venta ($)</label>
-                                    <input type="number" id="precio_venta" class="form-control form-control-lg shadow-sm font-monospace text-end text-success fw-bold" required min="0">
+                                    <input type="number" id="precio_venta" class="form-control form-control-lg shadow-sm font-monospace text-end text-success fw-bold" required min="0" max="99999999.99" step="0.01">
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-power-off me-1"></i> Estado</label>
@@ -148,100 +154,122 @@
     </div>
 
     <script>
-        const token = localStorage.getItem('token');
-        const rol = localStorage.getItem('rol');
-        
-        const pathArray = window.location.pathname.split('/').filter(Boolean);
-        const productoId = pathArray[pathArray.length - 1]; 
+        // Django comprueba la sesión; la API comprueba el permiso de administrador.
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
-        document.addEventListener("DOMContentLoaded", () => {
-            if (!token || rol !== 'admin') {
-                alert("Acceso denegado.");
-                window.location.href = '/login/';
-                return;
+        function accesoAdmin() {
+            if (rutas.esAdmin !== 'true') {
+                window.location.replace(rutas.catalogoUrl);
+                return false;
             }
-            
-            document.getElementById('prod-id').innerText = productoId;
+            return true;
+        }
+
+        async function solicitar(url, method = 'GET', payload) {
+            const headers = { 'Accept': 'application/json' };
+            const options = { method, credentials: 'same-origin', headers };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            if (payload !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(payload);
+            }
+            const response = await fetch(url, options);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
+                }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
+        const campo = id => document.getElementById(id);
+
+        function datosProducto() {
+            return {
+                nombre_producto: campo('nombre_producto').value.trim(),
+                marca: campo('marca').value.trim(),
+                categoria: campo('categoria').value,
+                precio_costo: Number(campo('precio_costo').value),
+                precio_venta: Number(campo('precio_venta').value),
+                fecha_venc: campo('fecha_venc').value || null,
+                estado: campo('estado').value === 'true'
+            };
+        }
+
+        function validarProducto(datos) {
+            if (!datos.nombre_producto || !datos.marca || !datos.categoria) {
+                throw new Error('Completa el nombre, la marca y la categoría.');
+            }
+            if (!Number.isFinite(datos.precio_costo) || !Number.isFinite(datos.precio_venta)) {
+                throw new Error('Los precios deben ser números válidos.');
+            }
+        }
+
+        const productoId = window.location.pathname.split('/').filter(Boolean).pop();
+        let productoCargado = false;
+        const btnActualizar = campo('btn-actualizar');
+        btnActualizar.disabled = true;
+
+        if (accesoAdmin()) {
+            campo('prod-id').textContent = productoId;
             cargarDatosProducto();
-        });
+        }
 
         async function cargarDatosProducto() {
             try {
-                const response = await fetch(`/api/producto/${productoId}/`, {
-                    method: 'GET',
-                    headers: { 'Authorization': `Token ${token}` }
-                });
-
-                if (!response.ok) throw new Error("No se pudo cargar el producto.");
-
-                const prod = await response.json();
-
-                document.getElementById('nombre_producto').value = prod.nombre_producto;
-                document.getElementById('marca').value = prod.marca;
-                document.getElementById('categoria').value = prod.categoria;
-                document.getElementById('precio_costo').value = prod.precio_costo;
-                document.getElementById('precio_venta').value = prod.precio_venta;
-                document.getElementById('estado').value = prod.estado ? "true" : "false";
-                
-                if (prod.fecha_venc) {
-                    document.getElementById('fecha_venc').value = prod.fecha_venc;
+                if (!/^\d+$/.test(productoId)) throw new Error('Identificador de producto inválido.');
+                const prod = await solicitar(`${rutas.apiProductos}${productoId}/`);
+                for (const id of ['nombre_producto', 'marca', 'precio_costo', 'precio_venta']) {
+                    campo(id).value = prod[id];
                 }
-
+                const categoria = campo('categoria');
+                if (![...categoria.options].some(op => op.value === prod.categoria)) {
+                    categoria.add(new Option(prod.categoria, prod.categoria));
+                }
+                categoria.value = prod.categoria;
+                campo('estado').value = prod.estado ? 'true' : 'false';
+                campo('fecha_venc').value = prod.fecha_venc || '';
+                productoCargado = true;
+                btnActualizar.disabled = false;
             } catch (error) {
-                console.error(error);
-                alert("Error al cargar los datos del producto.");
-                window.location.href = '/ver_productos/';
+                alert(error.message || 'No se pudo cargar el producto.');
             }
         }
 
         async function actualizarProducto(event) {
             event.preventDefault();
-            
-            const btn = document.getElementById('btn-actualizar');
-            btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i> Actualizando...';
-
-            const payload = {
-                nombre_producto: document.getElementById('nombre_producto').value,
-                marca: document.getElementById('marca').value,
-                categoria: document.getElementById('categoria').value,
-                precio_costo: document.getElementById('precio_costo').value,
-                precio_venta: document.getElementById('precio_venta').value,
-                fecha_venc: document.getElementById('fecha_venc').value || null,
-                estado: document.getElementById('estado').value === 'true'
-            };
-
+            if (!accesoAdmin() || !productoCargado) return;
+            const original = btnActualizar.innerHTML;
+            btnActualizar.disabled = true;
+            btnActualizar.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i> Actualizando...';
             try {
-                const response = await fetch(`/api/producto/${productoId}/`, {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Token ${token}`
-                    },
-                    body: JSON.stringify(payload)
-                });
-
-                if (response.ok) {
-                    alert("Producto actualizado exitosamente.");
-                    window.location.href = '/ver_productos/';
-                } else {
-                    const data = await response.json();
-                    alert(`Error: ${data.error || 'Revisa los datos ingresados.'}`);
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="fa-solid fa-floppy-disk me-2"></i> Guardar Cambios';
+                const payload = datosProducto();
+                validarProducto(payload);
+                if (payload.precio_costo < 0 || payload.precio_venta < 0) {
+                    throw new Error('Los precios no pueden ser negativos.');
                 }
+                const data = await solicitar(`${rutas.apiProductos}${productoId}/`, 'PUT', payload);
+                alert(data.mensaje || 'Producto actualizado exitosamente.');
+                window.location.assign(rutas.productosUrl);
             } catch (error) {
-                console.error("Error al actualizar:", error);
-                alert("Ocurrió un error al conectar con el servidor.");
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-floppy-disk me-2"></i> Guardar Cambios';
+                alert(error.message || 'No se pudo actualizar el producto.');
+            } finally {
+                btnActualizar.disabled = false;
+                btnActualizar.innerHTML = original;
             }
-        }
-
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
         }
     </script>
     

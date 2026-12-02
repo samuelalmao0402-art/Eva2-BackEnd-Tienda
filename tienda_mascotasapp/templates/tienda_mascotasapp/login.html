@@ -66,15 +66,17 @@
                     <div class="card-body p-4 p-md-5 pt-0">
                         
                         <!-- Formulario de Login -->
-                        <form id="login-form" onsubmit="iniciarSesion(event)">
+                        <form id="login-form" method="post" action="{% url 'login_api' %}" onsubmit="iniciarSesion(event)">
+                            {% csrf_token %}
+                            <div id="mensaje-login" class="alert alert-danger d-none" role="alert" aria-live="polite"></div>
                             <div class="mb-4">
                                 <label for="email" class="form-label fw-bold text-secondary"><i class="fa-solid fa-envelope me-2 text-pet"></i>Correo Electrónico</label>
-                                <input type="email" id="email" class="form-control form-control-lg shadow-sm" required placeholder="ejemplo@correo.com">
+                                <input type="email" id="email" name="email" autocomplete="username" class="form-control form-control-lg shadow-sm" required placeholder="ejemplo@correo.com">
                             </div>
                             
                             <div class="mb-5">
                                 <label for="password" class="form-label fw-bold text-secondary"><i class="fa-solid fa-lock me-2 text-pet"></i>Contraseña</label>
-                                <input type="password" id="password" class="form-control form-control-lg shadow-sm" required placeholder="********">
+                                <input type="password" id="password" name="password" autocomplete="current-password" class="form-control form-control-lg shadow-sm" required placeholder="********">
                             </div>
                             
                             <button type="submit" id="btn-login" class="btn btn-pet btn-lg w-100 fw-bold shadow-sm py-3">
@@ -96,46 +98,58 @@
     <!-- Lógica de conexión con tu LoginAPIView -->
     <script>
         async function iniciarSesion(event) {
-            event.preventDefault(); 
-            
-            const email = document.getElementById('email').value;
-            const password = document.getElementById('password').value;
-            const btn = document.getElementById('btn-login');
+            event.preventDefault();
 
-            // Bloqueamos el botón mientras carga
+            const form = document.getElementById('login-form');
+            const email = document.getElementById('email').value.trim();
+            const password = document.getElementById('password').value;
+            const csrfToken = form.querySelector('[name="csrfmiddlewaretoken"]').value;
+            const btn = document.getElementById('btn-login');
+            const mensaje = document.getElementById('mensaje-login');
+
+            mensaje.classList.add('d-none');
+            mensaje.textContent = '';
             btn.disabled = true;
             btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i> Verificando...';
 
             try {
-                const response = await fetch('/api/login/', {
+                const response = await fetch(form.action, {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: {
-                        'Content-Type': 'application/json'
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': csrfToken
                     },
-                    body: JSON.stringify({ email: email, password: password })
+                    body: JSON.stringify({ email, password })
                 });
 
-                const data = await response.json();
+                const data = await response.json().catch(() => ({}));
 
-                if (response.ok) {
-                    // 1. Guardamos el token y el rol de forma segura
-                    localStorage.setItem('token', data.token);
-                    localStorage.setItem('rol', data.roles);
+                if (!response.ok || !data.mensaje) {
+                    mensaje.textContent = data.error || data.detail || 'No se pudo iniciar sesión. Inténtalo nuevamente.';
+                    mensaje.classList.remove('d-none');
+                    return;
+                }
 
-                    // 2. Redirección inteligente según el rol
-                    if (data.es_admin || data.roles === 'admin') {
-                        window.location.href = '/inicio/'; // Al dashboard de administrador
-                    } else {
-                        window.location.href = '/catalogo/'; // A la tienda del cliente
-                    }
+                // Django guarda los JWT en la sesión del servidor.
+                // Limpiar únicamente los datos obsoletos de la EVA anterior.
+                try {
+                    localStorage.removeItem('token');
+                    localStorage.removeItem('rol');
+                } catch (error) {
+                    // La sesión no depende del almacenamiento local.
+                }
+
+                if (data.es_admin || data.roles === 'admin') {
+                    window.location.replace("{% url 'inicio' %}");
                 } else {
-                    alert(`Error: ${data.error}`);
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="fa-solid fa-right-to-bracket me-2"></i> Entrar';
+                    window.location.replace("{% url 'catalogo' %}");
                 }
             } catch (error) {
-                console.error("Error al iniciar sesión:", error);
-                alert("Error de conexión con el servidor. Revisa tu backend.");
+                console.error('Error al iniciar sesión:', error);
+                mensaje.textContent = 'Error de conexión con el servidor. Inténtalo nuevamente.';
+                mensaje.classList.remove('d-none');
+            } finally {
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fa-solid fa-right-to-bracket me-2"></i> Entrar';
             }
