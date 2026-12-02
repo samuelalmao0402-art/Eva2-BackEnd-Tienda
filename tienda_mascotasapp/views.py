@@ -720,7 +720,8 @@ class DetalleVentaApiView(APIView):
                 # LA SOLUCIÓN: Busca 'cantidad' y si no existe, busca 'cantidad_producto' para no chocar
                 'cantidad': getattr(item, 'cantidad', getattr(item, 'cantidad_producto', 0)),
                 
-                'subtotal': getattr(item, 'subtotal', 0)
+                #Ajustamos esta linea para que no nos de 0 por defecto sino el subtotal que deberia
+                'subtotal': getattr(item, 'precio', getattr(item, 'precio_unitario', 0)) * getattr(item, 'cantidad', getattr(item, 'cantidad_producto', 0))
             })
 
         # 4. Enviamos el paquete completo
