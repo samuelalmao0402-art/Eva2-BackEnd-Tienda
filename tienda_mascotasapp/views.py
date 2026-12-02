@@ -623,6 +623,13 @@ class StockDetalleApiView(APIView):
                 return Response({
                     'error': 'Los campos de stock no pueden estar vacíos'
                 }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Validacion para evitar el ingreso de booleanos
+        if isinstance(stock_a, bool) or isinstance(stock_min_a, bool):
+            return Response({
+                'error': 'Los campos stock deben ser numéricos'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
         try:
             stock_val = int(stock_a)   
             stock_min_val = int(stock_min_a) 
@@ -651,7 +658,9 @@ class StockDetalleApiView(APIView):
                 producto_relacionado.stock = stock_val
             producto_relacionado.save()
         except Exception:
-            pass # Si choca, lo ignora y sigue sin romper la página
+            return Response({
+                'error': 'Fallo en la sincronización con producto'
+            }, status=status.HTTP_400_BAD_REQUEST)# Esto fue lo que se agrego un error para validar y mencionar que fallo en la sincronizacion en ves de dejarlo vacio.
 
         return Response({
             'id': stock1.id,
@@ -775,6 +784,13 @@ class RegistroApiView(APIView):
                 'error': 'La contraseña es muy corta o su combinacion es insegura'
             }, status=status.HTTP_400_BAD_REQUEST)
 
+        # VALIDACIÓN NUEVA: Formato de teléfono chileno (bloquea letras y caracteres inválidos)
+        telefono_limpio = str(telefono or '').strip()
+        if not re.match(r'^(\+569\d{8}|9\d{8})$', telefono_limpio):
+            return Response({
+                'error': 'Teléfono inválido: no se permiten letras ni símbolos extra. Usa formato 9XXXXXXXX o +569XXXXXXXX.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
         if Cliente.objects.filter(rut__iexact=rut).exists():
             return Response({
                 'error': 'Ese rut ya existe en el sistema'
@@ -797,9 +813,9 @@ class RegistroApiView(APIView):
 
                 cliente = Cliente.objects.create(
                     usuario = usuario,
-                    rut = rut,
+                    rut = rut_limpio,
                     nombre = nombre,
-                    telefono = telefono,
+                    telefono = telefono_limpio,
                     direccion= direccion,
                     
                 )
@@ -871,7 +887,7 @@ class CatalogoDetalleApiView(APIView):
             'categoria': producto.categoria,
             'precio_venta': float(producto.precio_venta),
             'stock_disponible': stock_obj.stock if stock_obj else 0,
-            'fecha_venc': str(producto.fecha_venc) if producto.fecha_venc else None,
+            'fecha_venc': str(producto.fecha_venc) if producto.fecha_venc else 'No perecible',# Quitamos el null por un comentario mas amigable para el usuario sobre los productos sin fecha de caducidad
             'estado': producto.estado
         }
         
@@ -966,7 +982,7 @@ class ItemCarritoApiView(APIView):
         cliente = get_object_or_404(Cliente, usuario=request.user)
         item = get_object_or_404(ItemCarrito, pk=pk, carrito__cliente=cliente)
         item.delete()
-        return Response({'mensaje': 'Producto eliminado del carrito.'}, status=status.HTTP_204_NO_CONTENT)
+        return Response({'mensaje': 'Producto eliminado del carrito.'}, status=status.HTTP_200_OK)# Se cambia el 204_NO_CONTENT por 200 OK ya que el 204 no puede devolver un mensaje 
 
 
 # 5. RegistrarCompraApiView --> crea la cabecera de la venta
