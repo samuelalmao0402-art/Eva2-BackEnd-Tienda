@@ -40,14 +40,19 @@
             transform: translateY(-2px); 
         }
         .text-pet { color: #ff7b54; }
+        .bg-pet { background-color: #ff7b54; }
+        .border-pet { border-color: #ff7b54 !important; }
     </style>
 </head>
-<body>
+<body data-login-url="{% url 'login' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-detalle-url="{% url 'api_detalle_compra' venta_id %}">
+    {% csrf_token %}
 
     <!-- Navegación Cliente Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold fs-4" href="/">
+            <a class="navbar-brand fw-bold fs-4" href="/catalogo/">
                 <i class="fa-solid fa-paw me-2"></i>Huellitas & Cía.
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
@@ -80,6 +85,8 @@
             </a>
         </div>
 
+        <div id="estado-compra" class="d-none" role="alert"></div>
+
         <!-- Tarjeta de Resumen -->
         <div class="card card-pet mb-4 border-top border-pet" style="border-top-width: 6px;">
             <div class="card-body p-4">
@@ -94,8 +101,8 @@
                         <span class="badge bg-pet mt-2 px-3 py-2 rounded-pill shadow-sm" id="entrega">Cargando...</span>
                     </div>
                     <div class="col-md-4 text-md-end">
-                        <small class="text-muted fw-bold text-uppercase d-block mb-1">Total Pagado</small>
-                        <h3 class="text-success fw-bold mb-0" id="total-compra">$0</h3>
+                        <small class="text-muted fw-bold text-uppercase d-block mb-1">Total de la orden</small>
+                        <h3 class="text-success fw-bold mb-0" id="total-compra">—</h3>
                     </div>
                 </div>
             </div>
@@ -131,69 +138,101 @@
     </div>
 
     <script>
-        document.addEventListener("DOMContentLoaded", () => {
-            cargarDetalleCompra();
-        });
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
-        async function cargarDetalleCompra() {
-            const token = localStorage.getItem('token');
+        function escaparHTML(valor) {
+            const elemento = document.createElement('span');
+            elemento.textContent = String(valor ?? '');
+            return elemento.innerHTML;
+        }
 
-            if (!token) {
-                window.location.href = '/login/';
-                return;
+        async function solicitar(url, method = 'GET', cuerpo) {
+            const headers = { 'Accept': 'application/json' };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            const opciones = { method, credentials: 'same-origin', headers };
+            if (cuerpo !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                opciones.body = JSON.stringify(cuerpo);
             }
-
-            const ventaId = "{{ venta_id }}";
-            const tbody = document.getElementById('detalles-body');
-
-            try {
-                const response = await fetch(`/api/detallecompra/${ventaId}/`, {
-                    method: 'GET',
-                    headers: { 'Authorization': `Token ${token}` }
-                });
-
-                if (!response.ok) {
-                    throw new Error("No se pudo cargar el detalle de la compra.");
+            const response = await fetch(url, opciones);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
                 }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
 
-                const data = await response.json();
-
-                // Llenamos la cabecera
-                document.getElementById('fecha-compra').innerText = data.fecha;
-                document.getElementById('metodo-pago').innerText = data.metodo_pago;
-                document.getElementById('entrega').innerText = data.entrega;
-                document.getElementById('total-compra').innerText = `$${Number(data.total_venta || data.total).toLocaleString('es-CL')}`;
-
-                // Llenamos la tabla
-                tbody.innerHTML = '';
-                data.detalles.forEach(item => {
-                    const precioU = Number(item.precio_unitario);
-                    const subtotal = Number(item.subtotal);
-
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td class="text-start ps-4 py-3 fw-bold text-dark">
-                            <i class="fa-solid fa-bone text-pet opacity-50 me-2"></i>${item.producto_nombre || item.producto}
-                        </td>
-                        <td class="py-3 text-muted">$${precioU.toLocaleString('es-CL')}</td>
-                        <td class="py-3">
-                            <span class="badge bg-white text-dark border shadow-sm fs-6 px-3 py-2">${item.cantidad_producto || item.cantidad}</span>
-                        </td>
-                        <td class="pe-4 fw-bold text-success text-end py-3 fs-5">$${subtotal.toLocaleString('es-CL')}</td>
-                    `;
-                    tbody.appendChild(tr);
-                });
-
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
             } catch (error) {
-                console.error(error);
-                tbody.innerHTML = '<tr><td colspan="4" class="text-danger py-5"><i class="fa-solid fa-triangle-exclamation me-2"></i>Error al cargar los productos de esta compra.</td></tr>';
+                alert(error.message || 'No se pudo cerrar la sesión.');
             }
         }
 
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
+
+        function formatoFecha(valor) {
+            const partes = String(valor ?? '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : String(valor ?? '—');
+        }
+
+        function moneda(valor) {
+            if (valor === null || valor === undefined || valor === '') return '—';
+            const numero = Number(valor);
+            return Number.isFinite(numero) ? `$${numero.toLocaleString('es-CL', {maximumFractionDigits: 2})}` : '—';
+        }
+
+        function nombrePago(valor) {
+            return ({Debito:'Débito', Credito:'Crédito', Transferencia:'Transferencia bancaria'})[valor] || valor || '—';
+        }
+
+        document.addEventListener('DOMContentLoaded', cargarDetalleCompra);
+
+        async function cargarDetalleCompra() {
+            const tbody = document.getElementById('detalles-body');
+            const estado = document.getElementById('estado-compra');
+            try {
+                const data = await solicitar(rutas.detalleUrl);
+                if (!Array.isArray(data.detalles)) throw new Error('Respuesta inesperada al consultar la orden.');
+                document.getElementById('fecha-compra').textContent = formatoFecha(data.fecha);
+                document.getElementById('metodo-pago').textContent = nombrePago(data.metodo_pago);
+                document.getElementById('entrega').textContent = ({Delivery:'Entrega a domicilio', Presencial:'Retiro en sucursal'})[data.entrega] || data.entrega || '—';
+                document.getElementById('total-compra').textContent = moneda(data.total);
+                tbody.innerHTML = '';
+                if (data.detalles.length === 0) {
+                    estado.className = 'alert alert-warning';
+                    estado.textContent = 'La orden no tiene productos registrados. No se puede confirmar que la compra haya finalizado.';
+                    tbody.innerHTML = '<tr><td colspan="4" class="text-muted py-5">No hay productos registrados en esta orden.</td></tr>';
+                    return;
+                }
+                estado.className = 'd-none';
+                data.detalles.forEach(item => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td class="text-start ps-4 py-3 fw-bold text-dark">
+                            <i class="fa-solid fa-bone text-pet opacity-50 me-2"></i>${escaparHTML(item.producto)}
+                        </td>
+                        <td class="py-3 text-muted">${moneda(item.precio_unitario)}</td>
+                        <td class="py-3">
+                            <span class="badge bg-white text-dark border shadow-sm fs-6 px-3 py-2">${escaparHTML(item.cantidad)}</span>
+                        </td>
+                        <td class="pe-4 fw-bold text-success text-end py-3 fs-5">${moneda(item.subtotal)}</td>`;
+                    tbody.appendChild(tr);
+                });
+            } catch (error) {
+                estado.className = 'alert alert-danger';
+                estado.textContent = error.message || 'No se pudo cargar el detalle de la compra.';
+                for (const id of ['fecha-compra', 'metodo-pago', 'entrega', 'total-compra']) {
+                    document.getElementById(id).textContent = '—';
+                }
+                tbody.innerHTML = '<tr><td colspan="4" class="text-muted py-5">Detalle no disponible.</td></tr>';
+            }
         }
     </script>
     

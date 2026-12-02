@@ -58,11 +58,12 @@
     </style>
 </head>
 <body>
+    {% csrf_token %}
 
     <!-- Navegación Cliente Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold fs-4" href="/">
+            <a class="navbar-brand fw-bold fs-4" href="{% url 'catalogo' %}">
                 <i class="fa-solid fa-paw me-2"></i>Huellitas & Cía.
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
@@ -115,17 +116,31 @@
             cargarProductos();
         });
 
-        // 1. Cargar el catálogo (Público, no requiere token)
+        function escaparHTML(valor) {
+            const elemento = document.createElement('span');
+            elemento.textContent = String(valor ?? '');
+            return elemento.innerHTML;
+        }
+
+        // 1. Cargar el catálogo con la sesión de Django
         async function cargarProductos(filtroNombre = '') {
             const contenedor = document.getElementById('productos-container');
-            let url = '/api/catalogo/';
+            let url = "{% url 'api_catalogo' %}";
             
             if (filtroNombre) {
-                url += `?nombre_producto=${filtroNombre}`;
+                url += `?nombre_producto=${encodeURIComponent(filtroNombre)}`;
             }
 
             try {
-                const response = await fetch(url);
+                const response = await fetch(url, { credentials: 'same-origin' });
+                if (response.status === 401) {
+                    window.location.replace("{% url 'login' %}");
+                    return;
+                }
+                if (!response.ok) {
+                    const data = await response.json().catch(() => ({}));
+                    throw new Error(data.error || data.detail || 'No se pudo cargar el catálogo.');
+                }
                 const productos = await response.json();
                 
                 contenedor.innerHTML = ''; 
@@ -157,9 +172,9 @@
                                     <i class="fa-solid fa-box-open text-pet opacity-25" style="font-size: 5rem;"></i>
                                 </div>
                                 <div class="card-body d-flex flex-column p-4">
-                                    <span class="badge bg-pet text-white align-self-start mb-2 px-3 py-2 rounded-pill"><i class="fa-solid fa-tag me-1"></i> ${prod.categoria}</span>
-                                    <h5 class="card-title text-dark fw-bold mb-1">${prod.nombre_producto}</h5>
-                                    <h6 class="card-subtitle mb-3 text-muted"><i class="fa-solid fa-copyright me-1"></i> ${prod.marca}</h6>
+                                    <span class="badge bg-pet text-white align-self-start mb-2 px-3 py-2 rounded-pill"><i class="fa-solid fa-tag me-1"></i> ${escaparHTML(prod.categoria)}</span>
+                                    <h5 class="card-title text-dark fw-bold mb-1">${escaparHTML(prod.nombre_producto)}</h5>
+                                    <h6 class="card-subtitle mb-3 text-muted"><i class="fa-solid fa-copyright me-1"></i> ${escaparHTML(prod.marca)}</h6>
                                     
                                     <!-- Precio se alinea al fondo -->
                                     <div class="mt-auto">
@@ -181,9 +196,10 @@
                 contenedor.innerHTML = `
                     <div class="col-12 text-center py-5">
                         <div class="alert alert-danger shadow-sm rounded-4 fs-5 p-4 border-0">
-                            <i class="fa-solid fa-triangle-exclamation me-2"></i> Error de conexión con el servidor.
+                            <i class="fa-solid fa-triangle-exclamation me-2"></i> <span id="error-catalogo"></span>
                         </div>
                     </div>`;
+                document.getElementById('error-catalogo').textContent = error.message || 'Error de conexión con el servidor.';
             }
         }
 
@@ -198,20 +214,15 @@
                 return;
             }
 
-            const token = localStorage.getItem('token');
-            
-            if (!token) {
-                alert("Debes iniciar sesión para agregar productos al carrito.");
-                window.location.href = '/login/'; 
-                return;
-            }
+            const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
             try {
-                const response = await fetch('/api/carrito/items/', {
+                const response = await fetch("{% url 'api_carrito_items' %}", {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: {
                         'Content-Type': 'application/json',
-                        'Authorization': `Token ${token}`
+                        'X-CSRFToken': csrfToken
                     },
                     body: JSON.stringify({
                         producto_id: productoId,
@@ -219,12 +230,16 @@
                     })
                 });
 
-                const data = await response.json();
+                const data = await response.json().catch(() => ({}));
+                if (response.status === 401) {
+                    window.location.replace("{% url 'login' %}");
+                    return;
+                }
 
                 if (response.ok) {
                     alert(`¡Agregado correctamente! Tienes ${data.cantidad_compra} en tu carrito.`);
                 } else {
-                    alert(`Error: ${data.error || 'No se pudo agregar al carrito.'}`);
+                    alert(`Error: ${data.error || data.detail || 'No se pudo agregar al carrito.'}`);
                 }
             } catch (error) {
                 console.error("Error al agregar al carrito:", error);
@@ -232,10 +247,24 @@
             }
         }
 
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
+        async function cerrarSesion() {
+            const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
+            try {
+                const response = await fetch("{% url 'logout_api' %}", {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'X-CSRFToken': csrfToken }
+                });
+                if (!response.ok) {
+                    const data = await response.json().catch(() => ({}));
+                    alert(data.error || data.detail || 'No se pudo cerrar la sesión. Inténtalo nuevamente.');
+                    return;
+                }
+                window.location.replace("{% url 'login' %}");
+            } catch (error) {
+                console.error('Error al cerrar sesión:', error);
+                alert('No se pudo conectar con el servidor para cerrar la sesión.');
+            }
         }
     </script>
     

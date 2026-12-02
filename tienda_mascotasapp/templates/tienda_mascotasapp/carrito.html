@@ -46,12 +46,17 @@
         .table { background-color: transparent; }
     </style>
 </head>
-<body>
+<body data-login-url="{% url 'login' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-items-url="{% url 'api_carrito_items' %}"
+      data-carrito-url="{% url 'api_carrito' %}"
+      data-checkout-url="{% url 'checkout' %}">
+    {% csrf_token %}
 
     <!-- Navegación Cliente Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold fs-4" href="/">
+            <a class="navbar-brand fw-bold fs-4" href="/catalogo/">
                 <i class="fa-solid fa-paw me-2"></i>Huellitas & Cía.
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
@@ -139,35 +144,57 @@
 
     <!-- Lógica de conexión con la API -->
     <script>
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
+
+        function escaparHTML(valor) {
+            const elemento = document.createElement('span');
+            elemento.textContent = String(valor ?? '');
+            return elemento.innerHTML;
+        }
+
+        async function solicitar(url, method = 'GET', cuerpo) {
+            const headers = { 'Accept': 'application/json' };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            const opciones = { method, credentials: 'same-origin', headers };
+            if (cuerpo !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                opciones.body = JSON.stringify(cuerpo);
+            }
+            const response = await fetch(url, opciones);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
+                }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
         document.addEventListener("DOMContentLoaded", () => {
             cargarCarrito();
         });
 
         async function cargarCarrito() {
-            const token = localStorage.getItem('token');
-            if (!token) {
-                alert("Debes iniciar sesión para ver tu carrito.");
-                window.location.href = '/login/';
-                return;
-            }
 
             const tbody = document.getElementById('carrito-body');
             const totalElement = document.getElementById('total-carrito');
             const btnPagar = document.getElementById('btn-pagar');
 
             try {
-                const response = await fetch('/api/carrito/', {
-                    method: 'GET',
-                    headers: {
-                        'Authorization': `Token ${token}`
-                    }
-                });
-
-                if (!response.ok) {
-                    throw new Error("Error al obtener el carrito");
-                }
-
-                const data = await response.json();
+                btnPagar.disabled = true;
+                const data = await solicitar(rutas.carritoUrl);
                 tbody.innerHTML = '';
 
                 if (data.items.length === 0) {
@@ -193,15 +220,15 @@
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td class="align-middle text-start ps-4 fw-bold">
-                            <i class="fa-solid fa-paw text-pet opacity-50 me-2"></i>${item.nombre_producto}
+                            <i class="fa-solid fa-paw text-pet opacity-50 me-2"></i>${escaparHTML(item.nombre_producto)}
                         </td>
                         <td class="align-middle text-muted fw-semibold">$${Number(item.precio_unitario).toLocaleString('es-CL')}</td>
                         <td class="align-middle">
-                            <span class="badge bg-white text-dark border shadow-sm fs-6 px-3 py-2">${item.cantidad_compra}</span>
+                            <span class="badge bg-white text-dark border shadow-sm fs-6 px-3 py-2">${Number(item.cantidad_compra)}</span>
                         </td>
                         <td class="align-middle fw-bold text-success fs-5">$${Number(item.subtotal).toLocaleString('es-CL')}</td>
                         <td class="align-middle pe-4">
-                            <button class="btn btn-sm btn-outline-danger rounded-circle p-2 lh-1 shadow-sm" title="Eliminar" onclick="eliminarItem(${item.item_id})">
+                            <button class="btn btn-sm btn-outline-danger rounded-circle p-2 lh-1 shadow-sm" title="Eliminar" onclick="eliminarItem(${Number(item.item_id)}, this)">
                                 <i class="fa-solid fa-trash-can"></i>
                             </button>
                         </td>
@@ -211,42 +238,32 @@
 
             } catch (error) {
                 console.error(error);
-                tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger py-5"><i class="fa-solid fa-triangle-exclamation fs-1 mb-2"></i><br>Error de conexión al cargar el carrito.</td></tr>';
+                totalElement.textContent = '$0';
+                btnPagar.disabled = true;
+                tbody.innerHTML = `<tr><td colspan="5" class="text-center text-danger py-5"><i class="fa-solid fa-triangle-exclamation fs-1 mb-2"></i><br>${escaparHTML(error.message || 'Error de conexión al cargar el carrito.')}</td></tr>`;
             }
         }
 
-        async function eliminarItem(itemId) {
-            const token = localStorage.getItem('token');
-            if (confirm("¿Estás seguro de eliminar este producto del carrito?")) {
-                try {
-                    const response = await fetch(`/api/carrito/items/${itemId}/`, {
-                        method: 'DELETE',
-                        headers: {
-                            'Authorization': `Token ${token}`
-                        }
-                    });
-
-                    if (response.ok) {
-                        cargarCarrito(); 
-                    } else {
-                        const data = await response.json();
-                        alert(`Error: ${data.error}`);
-                    }
-                } catch (error) {
-                    console.error("Error al eliminar:", error);
-                    alert("Ocurrió un error al intentar eliminar el producto.");
-                }
+        async function eliminarItem(itemId, boton) {
+            if (boton.disabled || !confirm('¿Estás seguro de eliminar este producto del carrito?')) return;
+            boton.disabled = true;
+            const btnPagar = document.getElementById('btn-pagar');
+            btnPagar.disabled = true;
+            try {
+                await solicitar(`${rutas.itemsUrl}${itemId}/`, 'DELETE');
+                await cargarCarrito();
+            } catch (error) {
+                alert(error.message || 'No se pudo eliminar el producto.');
+                await cargarCarrito();
+            } finally {
+                boton.disabled = false;
             }
         }
 
         function irAlCheckout() {
-            window.location.href = '/checkout/';
-        }
-
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
+            if (!document.getElementById('btn-pagar').disabled) {
+                window.location.href = rutas.checkoutUrl;
+            }
         }
     </script>
     

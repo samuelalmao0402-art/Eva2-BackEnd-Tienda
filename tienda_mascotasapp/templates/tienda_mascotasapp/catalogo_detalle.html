@@ -44,12 +44,16 @@
         }
     </style>
 </head>
-<body>
+<body data-login-url="{% url 'login' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-items-url="{% url 'api_carrito_items' %}"
+      data-detalle-url="{% url 'api_catalogo_detalle' producto_id %}">
+    {% csrf_token %}
 
     <!-- Navegación Cliente Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold fs-4" href="/">
+            <a class="navbar-brand fw-bold fs-4" href="/catalogo/">
                 <i class="fa-solid fa-paw me-2"></i>Huellitas & Cía.
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
@@ -84,7 +88,45 @@
 
     <!-- Lógica de conexión con la API -->
     <script>
-        const productoId = "{{ producto_id }}"; 
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
+
+        function escaparHTML(valor) {
+            const elemento = document.createElement('span');
+            elemento.textContent = String(valor ?? '');
+            return elemento.innerHTML;
+        }
+
+        async function solicitar(url, method = 'GET', cuerpo) {
+            const headers = { 'Accept': 'application/json' };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            const opciones = { method, credentials: 'same-origin', headers };
+            if (cuerpo !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                opciones.body = JSON.stringify(cuerpo);
+            }
+            const response = await fetch(url, opciones);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
+                }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
+ 
 
         document.addEventListener("DOMContentLoaded", () => {
             cargarDetalleProducto();
@@ -94,11 +136,7 @@
             const contenedor = document.getElementById('detalle-container');
 
             try {
-                const response = await fetch(`/api/producto/${productoId}/`);
-                
-                if (!response.ok) throw new Error("Producto no encontrado.");
-
-                const prod = await response.json();
+                const prod = await solicitar(rutas.detalleUrl);
 
                 // Lógica visual para el stock
                 const btnDisabled = prod.stock_disponible <= 0 ? 'disabled' : '';
@@ -106,7 +144,7 @@
                 const stockColor = prod.stock_disponible > 0 ? 'text-success' : 'text-danger';
                 
                 const stockText = prod.stock_disponible > 0 
-                    ? `<span class="${stockColor} fw-bold"><i class="fa-solid ${stockIcon} me-1"></i>${prod.stock_disponible} disponibles</span>` 
+                    ? `<span class="${stockColor} fw-bold"><i class="fa-solid ${stockIcon} me-1"></i>${Number(prod.stock_disponible)} disponibles</span>` 
                     : `<span class="${stockColor} fw-bold"><i class="fa-solid ${stockIcon} me-1"></i>Agotado temporalmente</span>`;
 
                 // Renderizamos la tarjeta de detalle
@@ -123,20 +161,20 @@
                                 <div class="col-md-7">
                                     <div class="card-body p-5">
                                         <span class="badge bg-pet text-white mb-3 fs-6 px-3 py-2 rounded-pill shadow-sm">
-                                            <i class="fa-solid fa-tag me-1"></i> ${prod.categoria}
+                                            <i class="fa-solid fa-tag me-1"></i> ${escaparHTML(prod.categoria)}
                                         </span>
-                                        <h2 class="card-title text-dark fw-bold mb-1">${prod.nombre_producto}</h2>
-                                        <h5 class="text-muted mb-4"><i class="fa-solid fa-copyright me-1"></i> Marca: ${prod.marca}</h5>
+                                        <h2 class="card-title text-dark fw-bold mb-1">${escaparHTML(prod.nombre_producto)}</h2>
+                                        <h5 class="text-muted mb-4"><i class="fa-solid fa-copyright me-1"></i> Marca: ${escaparHTML(prod.marca)}</h5>
                                         
                                         <h1 class="display-4 text-pet fw-bold mb-4">$${Number(prod.precio_venta).toLocaleString('es-CL')}</h1>
                                         
                                         <div class="mb-4 p-4 bg-light bg-opacity-75 rounded-4 border border-light shadow-sm">
                                             <p class="fs-5 mb-2 text-dark">Inventario: ${stockText}</p>
-                                            ${prod.fecha_venc ? `<p class="text-muted mb-0"><i class="fa-regular fa-calendar-xmark me-1"></i> Vence el: <strong>${prod.fecha_venc}</strong></p>` : ''}
+                                            ${prod.fecha_venc ? `<p class="text-muted mb-0"><i class="fa-regular fa-calendar-xmark me-1"></i> Vence el: <strong>${escaparHTML(prod.fecha_venc)}</strong></p>` : ''}
                                         </div>
 
                                         <div class="d-grid gap-3 d-md-flex">
-                                            <button class="btn btn-pet btn-lg fw-bold px-4 py-3 shadow-sm flex-grow-1" onclick="agregarAlCarrito(${prod.id}, ${prod.stock_disponible})" ${btnDisabled}>
+                                            <button class="btn btn-pet btn-lg fw-bold px-4 py-3 shadow-sm flex-grow-1" onclick="agregarAlCarrito(${Number(prod.id)}, ${Number(prod.stock_disponible)}, this)" ${btnDisabled}>
                                                 <i class="fa-solid fa-cart-plus me-2"></i> Agregar al Carrito
                                             </button>
                                             <a href="/catalogo/" class="btn btn-outline-secondary btn-lg fw-bold px-4 py-3 bg-white">
@@ -155,53 +193,27 @@
                 contenedor.innerHTML = `
                     <div class="col-md-6 text-center py-5 bg-white bg-opacity-75 rounded-4 shadow-sm">
                         <i class="fa-solid fa-dog fs-1 text-muted mb-3 opacity-50"></i>
-                        <div class="alert alert-danger fs-5 shadow-sm border-0 rounded-3">Lo sentimos, no se pudo cargar la información de este producto.</div>
+                        <div class="alert alert-danger fs-5 shadow-sm border-0 rounded-3">${escaparHTML(error.message || "Lo sentimos, no se pudo cargar la información de este producto.")}</div>
                         <a href="/catalogo/" class="btn btn-pet mt-3 px-4 py-2 fw-bold"><i class="fa-solid fa-arrow-left me-2"></i>Volver al Catálogo</a>
                     </div>
                 `;
             }
         }
 
-        async function agregarAlCarrito(prodId, stockDisponible) {
-            if (stockDisponible <= 0) return;
-
-            const token = localStorage.getItem('token');
-            if (!token) {
-                alert("Debes iniciar sesión para agregar productos al carrito.");
-                window.location.href = '/login/'; 
-                return;
-            }
-
+        async function agregarAlCarrito(prodId, stockDisponible, boton) {
+            if (stockDisponible <= 0 || boton.disabled) return;
+            boton.disabled = true;
             try {
-                const response = await fetch('/api/carrito/items/', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Token ${token}`
-                    },
-                    body: JSON.stringify({
-                        producto_id: prodId,
-                        cantidad_compra: 1
-                    })
+                await solicitar(rutas.itemsUrl, 'POST', {
+                    producto_id: prodId,
+                    cantidad_compra: 1
                 });
-
-                const data = await response.json();
-
-                if (response.ok) {
-                    alert("¡Producto agregado a tu carrito exitosamente!");
-                } else {
-                    alert(`Error: ${data.error || 'No se pudo agregar al carrito.'}`);
-                }
+                alert('¡Producto agregado a tu carrito exitosamente!');
             } catch (error) {
-                console.error("Error:", error);
-                alert("Ocurrió un error inesperado al conectar con el servidor.");
+                alert(error.message || 'No se pudo agregar al carrito.');
+            } finally {
+                boton.disabled = false;
             }
-        }
-
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
         }
     </script>
     

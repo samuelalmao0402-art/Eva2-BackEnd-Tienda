@@ -66,8 +66,8 @@ def carrito_view(request):
     return render(request, 'tienda_mascotasapp/carrito.html')
 
 @sesion_requerida
-def checkout_view(request):
-    return render(request, 'tienda_mascotasapp/checkout.html')
+def carrito_view(request):
+    return render(request, 'tienda_mascotasapp/carrito.html')
 
 @sesion_requerida
 def compra_exitosa_view(request, id):
@@ -82,7 +82,6 @@ def mis_compras_view(request):
 def detalle_compra_view(request, id):
     return render(request, 'tienda_mascotasapp/detalle_compra.html', {'venta_id': id})
 
-@sesion_requerida
 def ingresar_cliente(request):
     return render(request, 'tienda_mascotasapp/ingresar_cli.html')
 
@@ -106,6 +105,10 @@ def ver_ventas(request):
 @sesion_requerida
 def ver_detalle_venta(request, id):
     return render(request, 'tienda_mascotasapp/ver_detalle_venta.html', {'venta_id': id})
+
+@sesion_requerida
+def checkout_view(request):
+    return render(request, 'tienda_mascotasapp/checkout.html')
 
 #LOGICA DE NEGOCIO Y APIS APLICADAS
 

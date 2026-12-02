@@ -47,12 +47,18 @@
         }
     </style>
 </head>
-<body>
+<body data-login-url="{% url 'login' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-carrito-url="{% url 'api_carrito' %}"
+      data-registro-url="{% url 'api_registro_compra' %}"
+      data-finalizar-url="{% url 'api_finalizar_compra' 0 %}"
+      data-exitosa-url="{% url 'compra_exitosa' 0 %}">
+    {% csrf_token %}
 
     <!-- Navegación Cliente Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold fs-4" href="/">
+            <a class="navbar-brand fw-bold fs-4" href="/catalogo/">
                 <i class="fa-solid fa-paw me-2"></i>Huellitas & Cía.
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
@@ -98,6 +104,7 @@
                         </div>
 
                         <!-- Formulario de Pago -->
+                        <div id="estado-pago" class="alert d-none" role="alert" aria-live="polite"></div>
                         <form id="form-checkout" onsubmit="procesarPago(event)">
                             
                             <div class="mb-4">
@@ -120,7 +127,7 @@
                             </div>
 
                             <div class="d-grid gap-3">
-                                <button type="submit" class="btn btn-pet btn-lg fw-bold py-3 shadow-sm" id="btn-confirmar">
+                                <button type="submit" class="btn btn-pet btn-lg fw-bold py-3 shadow-sm" id="btn-confirmar" disabled>
                                     <i class="fa-solid fa-check-circle me-2"></i> Confirmar y Pagar
                                 </button>
                                 <a href="/carrito/" class="btn btn-light btn-lg border fw-bold py-3 text-secondary">
@@ -138,98 +145,117 @@
 
     <!-- Lógica de conexión con la API -->
     <script>
-        const token = localStorage.getItem('token');
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
-        document.addEventListener("DOMContentLoaded", () => {
-            if (!token) {
-                alert("Debes iniciar sesión.");
-                window.location.href = '/login/';
-                return;
+        function escaparHTML(valor) {
+            const elemento = document.createElement('span');
+            elemento.textContent = String(valor ?? '');
+            return elemento.innerHTML;
+        }
+
+        async function solicitar(url, method = 'GET', cuerpo) {
+            const headers = { 'Accept': 'application/json' };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            const opciones = { method, credentials: 'same-origin', headers };
+            if (cuerpo !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                opciones.body = JSON.stringify(cuerpo);
             }
-            cargarResumen();
-        });
+            const response = await fetch(url, opciones);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
+                }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
+        let resumenListo = false;
+        let procesando = false;
+        let ordenIntentada = false;
+        let ventaId = null;
+
+        function mostrarEstado(mensaje, tipo = 'danger') {
+            const estado = document.getElementById('estado-pago');
+            estado.className = `alert alert-${tipo}`;
+            estado.textContent = mensaje;
+        }
+
+        function rutaVenta(plantilla, id) {
+            return plantilla.replace(/\/0\/$/, `/${id}/`);
+        }
+
+        document.addEventListener('DOMContentLoaded', cargarResumen);
 
         async function cargarResumen() {
+            const btn = document.getElementById('btn-confirmar');
             try {
-                const response = await fetch('/api/carrito/', {
-                    method: 'GET',
-                    headers: { 'Authorization': `Token ${token}` }
-                });
-                
-                const data = await response.json();
-                
+                const data = await solicitar(rutas.carritoUrl);
+                if (!Array.isArray(data.items)) throw new Error('Respuesta del carrito no válida.');
                 if (data.items.length === 0) {
-                    alert("Tu carrito está vacío.");
-                    window.location.href = '/catalogo/';
+                    document.getElementById('total-pago').textContent = '$0';
+                    mostrarEstado('Tu carrito está vacío. Vuelve al carrito o al catálogo.', 'warning');
                     return;
                 }
-
-                // Formatear a pesos chilenos
-                document.getElementById('total-pago').innerText = `$${Number(data.total).toLocaleString('es-CL')}`;
+                const total = Number(data.total);
+                if (!Number.isFinite(total) || total < 0) throw new Error('Total no válido.');
+                document.getElementById('total-pago').textContent = `$${total.toLocaleString('es-CL')}`;
+                resumenListo = true;
+                btn.disabled = false;
             } catch (error) {
-                console.error("Error al cargar el resumen:", error);
-                document.getElementById('total-pago').innerText = "Error";
+                document.getElementById('total-pago').textContent = 'Error';
+                mostrarEstado(error.message);
             }
         }
 
         async function procesarPago(event) {
-            event.preventDefault(); 
-
+            event.preventDefault();
+            if (!resumenListo || procesando || ordenIntentada) return;
             const metodoPago = document.getElementById('metodo_pago').value;
             const entrega = document.getElementById('entrega').value;
             const btn = document.getElementById('btn-confirmar');
-
-            btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i> Procesando pago...';
-
-            try {
-                const resRegistro = await fetch('/api/registrocompra/', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Token ${token}`
-                    },
-                    body: JSON.stringify({
-                        metodo_pago: metodoPago,
-                        entrega: entrega
-                    })
-                });
-
-                const dataRegistro = await resRegistro.json();
-
-                if (!resRegistro.ok) {
-                    throw new Error(dataRegistro.error || "Error al registrar la compra.");
-                }
-
-                const ventaId = dataRegistro.venta_id;
-
-                const resFinalizar = await fetch(`/api/finalizarcompra/${ventaId}/`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Token ${token}`
-                    }
-                });
-
-                const dataFinalizar = await resFinalizar.json();
-
-                if (!resFinalizar.ok) {
-                    throw new Error(dataFinalizar.error || "Stock insuficiente o error al finalizar.");
-                }
-
-                window.location.href = `/compra_exitosa/${ventaId}/`;
-
-            } catch (error) {
-                console.error(error);
-                alert(error.message);
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-check-circle me-2"></i> Confirmar y Pagar';
+            if (!['Debito', 'Credito', 'Transferencia'].includes(metodoPago) ||
+                !['Delivery', 'Presencial'].includes(entrega)) {
+                mostrarEstado('Selecciona un método de pago y un tipo de entrega válidos.');
+                return;
             }
-        }
-
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
+            procesando = true;
+            ordenIntentada = true;
+            btn.disabled = true;
+            document.getElementById('estado-pago').classList.add('d-none');
+            btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i> Procesando pedido...';
+            try {
+                const registro = await solicitar(rutas.registroUrl, 'POST', {
+                    metodo_pago: metodoPago, entrega: entrega
+                });
+                const id = Number(registro.venta_id);
+                if (!Number.isSafeInteger(id) || id < 1) throw new Error('No se recibió un identificador válido de la orden.');
+                ventaId = id;
+                await solicitar(rutaVenta(rutas.finalizarUrl, ventaId), 'POST');
+                window.location.replace(rutaVenta(rutas.exitosaUrl, ventaId));
+            } catch (error) {
+                const contexto = ventaId === null
+                    ? 'No se pudo confirmar si se creó la orden.'
+                    : `La orden #${ventaId} fue creada, pero no se pudo confirmar su finalización.`;
+                mostrarEstado(`${error.message} ${contexto} No vuelvas a pagar sin revisar el estado de la orden con la tienda.`);
+                btn.textContent = 'Orden sin confirmar';
+                // No repetir el POST automáticamente: podría crear una venta duplicada.
+            } finally {
+                procesando = false;
+            }
         }
     </script>
     

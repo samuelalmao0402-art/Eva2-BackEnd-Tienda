@@ -43,12 +43,18 @@
         .text-pet { color: #ff7b54; }
     </style>
 </head>
-<body>
+<body data-es-admin="{% if user.is_staff or user.is_superuser or user.roles == 'admin' %}true{% else %}false{% endif %}"
+      data-catalogo-url="{% url 'catalogo' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-login-url="{% url 'login' %}"
+      data-api-venta="{% url 'api_venta' %}"
+      data-detalle-base="{% url 'ver_detalle_venta' 0 %}">
+    {% csrf_token %}
 
     <!-- Navegación Admin Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
         <div class="container">
-            <a class="navbar-brand fw-bold fs-4" href="/inicio/">
+            <a class="navbar-brand fw-bold fs-4" href="{% url 'inicio' %}">
                 <i class="fa-solid fa-paw me-2"></i>Huellitas & Cía. - Admin
             </a>
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
@@ -56,10 +62,10 @@
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav ms-auto align-items-center fw-semibold">
-                    <li class="nav-item"><a class="nav-link" href="/ver_productos/"><i class="fa-solid fa-box me-1"></i> Productos</a></li>
-                    <li class="nav-item"><a class="nav-link" href="/ver_clientes/"><i class="fa-solid fa-users me-1"></i> Clientes</a></li>
-                    <li class="nav-item"><a class="nav-link" href="/ver_stock/"><i class="fa-solid fa-cubes me-1"></i> Stock</a></li>
-                    <li class="nav-item"><a class="nav-link active" href="/ver_ventas/"><i class="fa-solid fa-receipt me-1"></i> Ventas</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{% url 'ver_prod' %}"><i class="fa-solid fa-box me-1"></i> Productos</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{% url 'ver_clientes' %}"><i class="fa-solid fa-users me-1"></i> Clientes</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{% url 'lstock' %}"><i class="fa-solid fa-cubes me-1"></i> Stock</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="{% url 'ver_ventas' %}"><i class="fa-solid fa-receipt me-1"></i> Ventas</a></li>
                     <li class="nav-item ms-lg-3 mt-2 mt-lg-0">
                         <button class="btn btn-light btn-sm px-3 fw-bold text-pet rounded-pill" onclick="cerrarSesion()">
                             <i class="fa-solid fa-right-from-bracket me-1"></i> Salir
@@ -78,7 +84,7 @@
             <h2 class="fw-bold text-dark mb-3 mb-md-0">
                 <i class="fa-solid fa-file-invoice-dollar text-success me-3"></i>Registro General de Ventas
             </h2>
-            <a href="/inicio/" class="btn btn-outline-secondary fw-bold rounded-pill px-4">
+            <a href="{% url 'inicio' %}" class="btn btn-outline-secondary fw-bold rounded-pill px-4">
                 <i class="fa-solid fa-house me-2"></i>Volver al Inicio
             </a>
         </div>
@@ -114,73 +120,117 @@
 
     <!-- Lógica de conexión con la API -->
     <script>
-        document.addEventListener("DOMContentLoaded", () => {
-            cargarVentasAdmin();
-        });
+        // La sesión y los JWT se administran en el servidor.
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
+
+        function accesoAdmin() {
+            if (rutas.esAdmin !== 'true') {
+                window.location.replace(rutas.catalogoUrl);
+                return false;
+            }
+            return true;
+        }
+
+        async function solicitar(url, method = 'GET') {
+            const headers = { 'Accept': 'application/json' };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            const response = await fetch(url, { method, credentials: 'same-origin', headers });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
+                }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
+        function celda(tr, texto, clase) {
+            const td = tr.insertCell();
+            td.className = clase;
+            td.textContent = texto ?? '—';
+            return td;
+        }
+
+        function icono(clase) {
+            const i = document.createElement('i');
+            i.className = clase;
+            i.setAttribute('aria-hidden', 'true');
+            return i;
+        }
+
+        function moneda(valor) {
+            if (valor == null || valor === '' || !Number.isFinite(Number(valor))) return '—';
+            return '$' + Number(valor).toLocaleString('es-CL', { maximumFractionDigits: 2 });
+        }
+
+        function fecha(valor) {
+            if (!valor) return 'Sin fecha';
+            const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
+            return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : String(valor);
+        }
+
+        const tbody = document.getElementById('tabla-ventas-body');
+
+        function mensajeTabla(texto, clase) {
+            tbody.replaceChildren();
+            const td = tbody.insertRow().insertCell();
+            td.colSpan = 7;
+            td.className = clase + ' py-5';
+            td.textContent = texto;
+        }
 
         async function cargarVentasAdmin() {
-            const token = localStorage.getItem('token');
-            const rol = localStorage.getItem('rol');
-
-            // Seguridad: Expulsar si no es admin
-            if (!token || rol !== 'admin') {
-                alert("Acceso denegado. Área exclusiva para administradores.");
-                window.location.href = '/login/';
-                return;
-            }
-
-            const tbody = document.getElementById('tabla-ventas-body');
-
             try {
-                const response = await fetch('/api/venta/', {
-                    method: 'GET',
-                    headers: {
-                        'Authorization': `Token ${token}`
-                    }
-                });
-
-                if (!response.ok) {
-                    throw new Error("No se pudo cargar la lista de ventas.");
-                }
-
-                const ventas = await response.json();
-                tbody.innerHTML = '';
-
-                if (ventas.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="7" class="py-5 text-muted"><i class="fa-solid fa-cash-register fs-1 mb-3 opacity-25"></i><br>Aún no hay ventas registradas en el sistema.</td></tr>';
+                const ventas = await solicitar(rutas.apiVenta);
+                if (!Array.isArray(ventas)) throw new Error('Respuesta de ventas inválida.');
+                tbody.replaceChildren();
+                if (!ventas.length) {
+                    mensajeTabla('Aún no hay ventas registradas en el sistema.', 'text-muted');
                     return;
                 }
-
-                // Generar las filas dinámicamente
                 ventas.forEach(venta => {
-                    const tr = document.createElement('tr');
-                    tr.innerHTML = `
-                        <td class="fw-bold text-muted bg-light border-end">#${venta.id}</td>
-                        <td class="text-secondary">${venta.fecha}</td>
-                        <td class="text-start fw-bold text-dark py-3 ps-3">${venta.cliente}</td>
-                        <td><span class="badge bg-light text-dark border px-2 py-1">${venta.cliente_rut}</span></td>
-                        <td><span class="badge bg-success rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-circle-check me-1"></i>${venta.metodo_pago}</span></td>
-                        <td class="text-success fw-bold fs-5">$${Number(venta.total).toLocaleString('es-CL')}</td>
-                        <td class="pe-4">
-                            <a href="/ver_detalle_venta/${venta.id}/" class="btn btn-sm btn-pet fw-bold shadow-sm px-3">
-                                <i class="fa-solid fa-eye me-1"></i> Ver Detalle
-                            </a>
-                        </td>
-                    `;
-                    tbody.appendChild(tr);
+                    const tr = tbody.insertRow();
+                    celda(tr, '#' + venta.id, 'fw-bold text-muted bg-light border-end');
+                    celda(tr, fecha(venta.fecha), 'text-secondary');
+                    celda(tr, venta.cliente, 'text-start fw-bold text-dark py-3 ps-3');
+                    const rut = document.createElement('span');
+                    rut.className = 'badge bg-light text-dark border px-2 py-1';
+                    rut.textContent = venta.cliente_rut || 'Sin RUT';
+                    celda(tr, '', '').append(rut);
+                    const pago = document.createElement('span');
+                    pago.className = 'badge bg-success rounded-pill px-3 py-2 shadow-sm';
+                    pago.append(icono('fa-solid fa-circle-check me-1'), venta.metodo_pago || 'No especificado');
+                    celda(tr, '', '').append(pago);
+                    celda(tr, moneda(venta.total), 'text-success fw-bold fs-5');
+                    const accion = celda(tr, '', 'pe-4');
+                    if (/^[1-9]\d*$/.test(String(venta.id))) {
+                        const enlace = document.createElement('a');
+                        enlace.href = rutas.detalleBase.replace(/\/0\/$/, `/${venta.id}/`);
+                        enlace.className = 'btn btn-sm btn-pet fw-bold shadow-sm px-3';
+                        enlace.append(icono('fa-solid fa-eye me-1'), ' Ver Detalle');
+                        accion.append(enlace);
+                    } else {
+                        accion.textContent = 'ID inválido';
+                    }
                 });
-
             } catch (error) {
-                console.error("Error al cargar ventas:", error);
-                tbody.innerHTML = '<tr><td colspan="7" class="text-danger py-5"><i class="fa-solid fa-triangle-exclamation me-2"></i>Error de conexión al cargar el registro de ventas.</td></tr>';
+                mensajeTabla(error.message || 'No se pudo cargar el registro de ventas.', 'text-danger');
             }
         }
 
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
-        }
+        if (accesoAdmin()) cargarVentasAdmin();
     </script>
     
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>

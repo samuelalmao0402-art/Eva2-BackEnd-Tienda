@@ -43,7 +43,13 @@
         .text-pet { color: #ff7b54; }
     </style>
 </head>
-<body>
+<body data-es-admin="{% if user.is_staff or user.is_superuser or user.roles == 'admin' %}true{% else %}false{% endif %}"
+      data-catalogo-url="{% url 'catalogo' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-login-url="{% url 'login' %}"
+      data-productos-url="{% url 'ver_prod' %}"
+      data-api-productos="{% url 'api_producto' %}">
+    {% csrf_token %}
 
     <!-- Navegación Admin Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
@@ -113,98 +119,124 @@
 
     <!-- Lógica de conexión con la API -->
     <script>
-        const token = localStorage.getItem('token');
-        const rol = localStorage.getItem('rol');
+        // Django comprueba la sesión; la API comprueba el permiso de administrador.
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
-        document.addEventListener("DOMContentLoaded", () => {
-            if (!token || rol !== 'admin') {
-                alert("Acceso denegado. Área exclusiva para administradores.");
-                window.location.href = '/login/';
-                return;
+        function accesoAdmin() {
+            if (rutas.esAdmin !== 'true') {
+                window.location.replace(rutas.catalogoUrl);
+                return false;
             }
-            cargarProductos();
-        });
+            return true;
+        }
+
+        async function solicitar(url, method = 'GET', payload) {
+            const headers = { 'Accept': 'application/json' };
+            const options = { method, credentials: 'same-origin', headers };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            if (payload !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(payload);
+            }
+            const response = await fetch(url, options);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
+                }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo cerrar la sesión.');
+            }
+        }
+
+        // Los textos procedentes de la API se insertan como texto, no como HTML.
+        const tbody = document.getElementById('lista-productos');
+        function mensajeTabla(mensaje, clase) {
+            tbody.replaceChildren();
+            const td = tbody.insertRow().insertCell();
+            td.colSpan = 7;
+            td.className = clase + ' py-5';
+            td.textContent = mensaje;
+        }
+        function celda(tr, texto, clase) {
+            const td = tr.insertCell();
+            td.className = clase;
+            td.textContent = texto;
+            return td;
+        }
+
+        if (accesoAdmin()) cargarProductos();
 
         async function cargarProductos() {
             try {
-                const response = await fetch('/api/producto/', {
-                    method: 'GET',
-                    headers: {
-                        'Authorization': `Token ${token}`,
-                        'Content-Type': 'application/json'
-                    }
-                });
-
-                if (response.ok) {
-                    const productos = await response.json();
-                    const tbody = document.getElementById('lista-productos');
-                    tbody.innerHTML = '';
-
-                    if (productos.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="7" class="text-muted py-5"><i class="fa-solid fa-box-open fs-1 mb-3 opacity-25"></i><br>No hay productos registrados en el inventario.</td></tr>';
-                        return;
-                    }
-
-                    productos.forEach(p => {
-                        const estadoBadge = p.estado 
-                            ? '<span class="badge bg-success rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-check-circle me-1"></i>Activo</span>' 
-                            : '<span class="badge bg-secondary rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-minus-circle me-1"></i>Inactivo</span>';
-
-                        const tr = document.createElement('tr');
-                        tr.innerHTML = `
-                            <td class="fw-bold text-muted bg-light border-end">#${p.id}</td>
-                            <td class="text-start fw-bold text-dark py-3 ps-3">${p.nombre_producto}</td>
-                            <td class="text-secondary">${p.marca}</td>
-                            <td class="text-secondary"><span class="badge bg-light text-dark border px-2 py-1">${p.categoria}</span></td>
-                            <td class="fw-bold text-success">$${Number(p.precio_venta).toLocaleString('es-CL')}</td>
-                            <td>${estadoBadge}</td>
-                            <td class="pe-4">
-                                <a href="/actualizar_producto/${p.id}/" class="btn btn-sm btn-warning text-dark fw-bold shadow-sm me-1" title="Editar">
-                                    <i class="fa-solid fa-pen-to-square"></i>
-                                </a>
-                                <button onclick="eliminarProducto(${p.id})" class="btn btn-sm btn-danger fw-bold shadow-sm" title="Eliminar">
-                                    <i class="fa-solid fa-trash-can"></i>
-                                </button>
-                            </td>
-                        `;
-                        tbody.appendChild(tr);
-                    });
-                } else {
-                    document.getElementById('lista-productos').innerHTML = '<tr><td colspan="7" class="text-danger py-5"><i class="fa-solid fa-triangle-exclamation me-2"></i>No se pudo cargar el inventario de productos.</td></tr>';
+                const productos = await solicitar(rutas.apiProductos);
+                if (!Array.isArray(productos)) throw new Error('Respuesta de productos inválida.');
+                tbody.replaceChildren();
+                if (!productos.length) {
+                    mensajeTabla('No hay productos registrados en el inventario.', 'text-muted');
+                    return;
+                }
+                for (const p of productos) {
+                    const id = Number(p.id);
+                    if (!Number.isSafeInteger(id) || id < 1) continue;
+                    const tr = tbody.insertRow();
+                    celda(tr, `#${id}`, 'fw-bold text-muted bg-light border-end');
+                    celda(tr, p.nombre_producto, 'text-start fw-bold text-dark py-3 ps-3');
+                    celda(tr, p.marca, 'text-secondary');
+                    const categoria = document.createElement('span');
+                    categoria.className = 'badge bg-light text-dark border px-2 py-1';
+                    categoria.textContent = p.categoria;
+                    tr.insertCell().append(categoria);
+                    celda(tr, '$' + Number(p.precio_venta).toLocaleString('es-CL'), 'fw-bold text-success');
+                    const estado = tr.insertCell();
+                    estado.innerHTML = p.estado
+                        ? '<span class="badge bg-success rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-check-circle me-1"></i>Activo</span>'
+                        : '<span class="badge bg-secondary rounded-pill px-3 py-2 shadow-sm"><i class="fa-solid fa-minus-circle me-1"></i>Inactivo</span>';
+                    const acciones = tr.insertCell();
+                    acciones.className = 'pe-4';
+                    const editar = document.createElement('a');
+                    editar.href = `/actualizar_producto/${id}/`;
+                    editar.className = 'btn btn-sm btn-warning text-dark fw-bold shadow-sm me-1';
+                    editar.title = 'Editar';
+                    editar.setAttribute('aria-label', 'Editar producto');
+                    editar.innerHTML = '<i class="fa-solid fa-pen-to-square"></i>';
+                    const eliminar = document.createElement('button');
+                    eliminar.type = 'button';
+                    eliminar.className = 'btn btn-sm btn-danger fw-bold shadow-sm';
+                    eliminar.title = 'Eliminar';
+                    eliminar.setAttribute('aria-label', 'Eliminar producto');
+                    eliminar.innerHTML = '<i class="fa-solid fa-trash-can"></i>';
+                    eliminar.addEventListener('click', () => eliminarProducto(id, eliminar));
+                    acciones.append(editar, eliminar);
                 }
             } catch (error) {
-                console.error("Error al cargar productos:", error);
-                document.getElementById('lista-productos').innerHTML = '<tr><td colspan="7" class="text-danger py-5"><i class="fa-solid fa-triangle-exclamation me-2"></i>Error de conexión con el servidor.</td></tr>';
+                mensajeTabla(error.message || 'No se pudo cargar el inventario.', 'text-danger');
             }
         }
 
-        async function eliminarProducto(id) {
-            if (confirm("¿Estás seguro de que deseas eliminar este producto permanentemente?")) {
-                try {
-                    const response = await fetch(`/api/producto/${id}/`, {
-                        method: 'DELETE',
-                        headers: {
-                            'Authorization': `Token ${token}`,
-                            'Content-Type': 'application/json'
-                        }
-                    });
-
-                    if (response.ok) {
-                        alert("Producto eliminado correctamente.");
-                        cargarProductos(); // Recargar la tabla automáticamente
-                    } else {
-                        alert("Error al intentar eliminar el producto.");
-                    }
-                } catch (error) {
-                    console.error("Error:", error);
-                }
+        async function eliminarProducto(id, btn) {
+            if (!accesoAdmin() || !confirm('¿Deseas eliminar este producto? Si tiene registros asociados, podrá quedar inactivo.')) return;
+            btn.disabled = true;
+            try {
+                const data = await solicitar(`${rutas.apiProductos}${id}/`, 'DELETE');
+                alert(data.mensaje || 'Operación realizada correctamente.');
+                await cargarProductos();
+            } catch (error) {
+                alert(error.message || 'No se pudo eliminar el producto.');
+            } finally {
+                btn.disabled = false;
             }
-        }
-
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
         }
     </script>
 

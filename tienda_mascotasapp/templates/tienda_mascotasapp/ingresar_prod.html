@@ -47,7 +47,13 @@
         }
     </style>
 </head>
-<body>
+<body data-es-admin="{% if user.is_staff or user.is_superuser or user.roles == 'admin' %}true{% else %}false{% endif %}"
+      data-catalogo-url="{% url 'catalogo' %}"
+      data-logout-url="{% url 'logout_api' %}"
+      data-login-url="{% url 'login' %}"
+      data-productos-url="{% url 'ver_prod' %}"
+      data-api-productos="{% url 'api_producto' %}">
+    {% csrf_token %}
 
     <!-- Navegación Admin Temática -->
     <nav class="navbar navbar-expand-lg navbar-dark navbar-pet mb-5 shadow-sm">
@@ -92,11 +98,11 @@
                             <div class="row mb-4 bg-light p-4 rounded-4 shadow-sm border border-white">
                                 <div class="col-md-6 mb-3 mb-md-0">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-tag me-1"></i> Nombre del Producto</label>
-                                    <input type="text" id="nombre_producto" class="form-control form-control-lg border-0 shadow-sm" required placeholder="Ej: Saco Dog Chow 15kg">
+                                    <input type="text" id="nombre_producto" maxlength="50" class="form-control form-control-lg border-0 shadow-sm" required placeholder="Ej: Saco Dog Chow 15kg">
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-copyright me-1"></i> Marca</label>
-                                    <input type="text" id="marca" class="form-control form-control-lg border-0 shadow-sm" required placeholder="Ej: Purina">
+                                    <input type="text" id="marca" maxlength="30" class="form-control form-control-lg border-0 shadow-sm" required placeholder="Ej: Purina">
                                 </div>
                             </div>
 
@@ -122,11 +128,11 @@
                             <div class="row mb-4 align-items-end">
                                 <div class="col-md-6 mb-3 mb-md-0">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-money-bill-wave me-1"></i> Precio Costo ($)</label>
-                                    <input type="number" id="precio_costo" class="form-control form-control-lg shadow-sm font-monospace text-end" required min="0" placeholder="0">
+                                    <input type="number" id="precio_costo" class="form-control form-control-lg shadow-sm font-monospace text-end" required min="0.01" max="99999999.99" step="0.01" placeholder="0">
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label fw-bold text-secondary"><i class="fa-solid fa-hand-holding-dollar me-1 text-success"></i> Precio Venta ($)</label>
-                                    <input type="number" id="precio_venta" class="form-control form-control-lg shadow-sm font-monospace text-end text-success fw-bold" required min="0" placeholder="0">
+                                    <input type="number" id="precio_venta" class="form-control form-control-lg shadow-sm font-monospace text-end text-success fw-bold" required min="0.01" max="99999999.99" step="0.01" placeholder="0">
                                 </div>
                             </div>
 
@@ -137,11 +143,11 @@
                             <div class="row mb-5 bg-light p-4 rounded-4 shadow-sm border border-white">
                                 <div class="col-md-4 mb-3 mb-md-0">
                                     <label class="form-label fw-bold text-secondary">Stock Actual</label>
-                                    <input type="number" id="stock" class="form-control form-control-lg border-0 shadow-sm font-monospace text-center" required min="0" placeholder="0">
+                                    <input type="number" id="stock" step="1" max="2147483647" class="form-control form-control-lg border-0 shadow-sm font-monospace text-center" required min="0" placeholder="0">
                                 </div>
                                 <div class="col-md-4 mb-3 mb-md-0">
                                     <label class="form-label fw-bold text-secondary">Stock Mínimo</label>
-                                    <input type="number" id="stock_min" class="form-control form-control-lg border-0 shadow-sm font-monospace text-center" required min="1" placeholder="1">
+                                    <input type="number" id="stock_min" step="1" max="2147483647" class="form-control form-control-lg border-0 shadow-sm font-monospace text-center" required min="1" placeholder="1">
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label fw-bold text-secondary">Estado Inicial</label>
@@ -165,68 +171,99 @@
 
     <!-- Lógica de conexión con ProductosApiView -->
     <script>
-        const token = localStorage.getItem('token');
-        const rol = localStorage.getItem('rol');
+        // Django comprueba la sesión; la API comprueba el permiso de administrador.
+        const rutas = document.body.dataset;
+        const csrfToken = document.querySelector('[name="csrfmiddlewaretoken"]').value;
 
-        document.addEventListener("DOMContentLoaded", () => {
-            if (!token || rol !== 'admin') {
-                alert("Acceso denegado.");
-                window.location.href = '/login/';
+        function accesoAdmin() {
+            if (rutas.esAdmin !== 'true') {
+                window.location.replace(rutas.catalogoUrl);
+                return false;
             }
-        });
+            return true;
+        }
 
-        async function guardarProducto(event) {
-            event.preventDefault();
-            
-            const btn = document.getElementById('btn-guardar');
-            btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i> Guardando...';
-
-            const payload = {
-                nombre_producto: document.getElementById('nombre_producto').value.trim(),
-                marca: document.getElementById('marca').value.trim(),
-                categoria: document.getElementById('categoria').value,
-                precio_costo: parseFloat(document.getElementById('precio_costo').value),
-                precio_venta: parseFloat(document.getElementById('precio_venta').value),
-                fecha_venc: document.getElementById('fecha_venc').value || null,
-                estado: document.getElementById('estado').value === 'true',
-                stock: parseInt(document.getElementById('stock').value, 10),
-                stock_min: parseInt(document.getElementById('stock_min').value, 10)
-            };
-
-            try {
-                const response = await fetch('/api/producto/', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Token ${token}`
-                    },
-                    body: JSON.stringify(payload)
-                });
-
-                const data = await response.json();
-
-                if (response.ok) {
-                    alert("¡Producto guardado exitosamente!");
-                    window.location.href = '/ver_productos/';
-                } else {
-                    const errorMsg = data.error || data.mensaje || data.detail || 'Revisa los datos ingresados.';
-                    alert(`Error: ${errorMsg}`);
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="fa-solid fa-plus-circle me-2"></i> Guardar Nuevo Producto';
+        async function solicitar(url, method = 'GET', payload) {
+            const headers = { 'Accept': 'application/json' };
+            const options = { method, credentials: 'same-origin', headers };
+            if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+            if (payload !== undefined) {
+                headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(payload);
+            }
+            const response = await fetch(url, options);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const mensaje = data.error || data.mensaje || data.detail || `Error HTTP ${response.status}.`;
+                if (response.status === 401 || (response.status === 403 && /sesi[oó]n expirada|credenciales de autenticaci[oó]n|authentication credentials|not authenticated|token.*v[aá]lid/i.test(mensaje))) {
+                    window.location.replace(rutas.loginUrl);
                 }
+                throw new Error(mensaje);
+            }
+            return data;
+        }
+
+        async function cerrarSesion() {
+            try {
+                await solicitar(rutas.logoutUrl, 'POST');
+                window.location.replace(rutas.loginUrl);
             } catch (error) {
-                console.error("Error al guardar:", error);
-                alert("Ocurrió un error al conectar con el servidor.");
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-plus-circle me-2"></i> Guardar Nuevo Producto';
+                alert(error.message || 'No se pudo cerrar la sesión.');
             }
         }
 
-        function cerrarSesion() {
-            localStorage.removeItem('token');
-            localStorage.removeItem('rol');
-            window.location.href = '/login/';
+        const campo = id => document.getElementById(id);
+
+        function datosProducto() {
+            return {
+                nombre_producto: campo('nombre_producto').value.trim(),
+                marca: campo('marca').value.trim(),
+                categoria: campo('categoria').value,
+                precio_costo: Number(campo('precio_costo').value),
+                precio_venta: Number(campo('precio_venta').value),
+                fecha_venc: campo('fecha_venc').value || null,
+                estado: campo('estado').value === 'true'
+            };
+        }
+
+        function validarProducto(datos) {
+            if (!datos.nombre_producto || !datos.marca || !datos.categoria) {
+                throw new Error('Completa el nombre, la marca y la categoría.');
+            }
+            if (!Number.isFinite(datos.precio_costo) || !Number.isFinite(datos.precio_venta)) {
+                throw new Error('Los precios deben ser números válidos.');
+            }
+        }
+
+        accesoAdmin();
+
+        async function guardarProducto(event) {
+            event.preventDefault();
+            if (!accesoAdmin()) return;
+            const btn = campo('btn-guardar');
+            const original = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin me-2"></i> Guardando...';
+            try {
+                const payload = datosProducto();
+                validarProducto(payload);
+                if (payload.precio_costo <= 0 || payload.precio_venta <= 0) {
+                    throw new Error('Los precios deben ser mayores a cero.');
+                }
+                payload.stock = Number(campo('stock').value);
+                payload.stock_min = Number(campo('stock_min').value);
+                if (!Number.isInteger(payload.stock) || payload.stock < 0 || !Number.isInteger(payload.stock_min) || payload.stock_min < 1) {
+                    throw new Error('El stock debe ser un entero no negativo y el stock mínimo al menos 1.');
+                }
+                const data = await solicitar(rutas.apiProductos, 'POST', payload);
+                alert(data.mensaje || 'Producto guardado exitosamente.');
+                window.location.assign(rutas.productosUrl);
+            } catch (error) {
+                alert(error.message || 'No se pudo guardar el producto.');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = original;
+            }
         }
     </script>
     
