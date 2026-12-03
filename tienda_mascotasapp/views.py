@@ -739,6 +739,7 @@ class DetalleVentaApiView(APIView):
 
 # Funcion de registro para cliente 
 class RegistroApiView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
     def post(self, request):
 
