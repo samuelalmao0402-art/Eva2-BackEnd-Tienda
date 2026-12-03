@@ -147,6 +147,13 @@
                     ? `<span class="${stockColor} fw-bold"><i class="fa-solid ${stockIcon} me-1"></i>${Number(prod.stock_disponible)} disponibles</span>` 
                     : `<span class="${stockColor} fw-bold"><i class="fa-solid ${stockIcon} me-1"></i>Agotado temporalmente</span>`;
 
+                // La API devuelve YYYY-MM-DD o "No perecible".
+                const fecha = String(prod.fecha_venc ?? '').trim();
+                const fechaValida = /^\d{4}-\d{2}-\d{2}$/.test(fecha);
+                const vencimiento = fechaValida
+                    ? fecha.split('-').reverse().join('/')
+                    : (fecha || 'No informada');
+
                 // Renderizamos la tarjeta de detalle
                 contenedor.innerHTML = `
                     <div class="col-lg-10">
@@ -170,7 +177,7 @@
                                         
                                         <div class="mb-4 p-4 bg-light bg-opacity-75 rounded-4 border border-light shadow-sm">
                                             <p class="fs-5 mb-2 text-dark">Inventario: ${stockText}</p>
-                                            ${prod.fecha_venc ? `<p class="text-muted mb-0"><i class="fa-regular fa-calendar-xmark me-1"></i> Vence el: <strong>${escaparHTML(prod.fecha_venc)}</strong></p>` : ''}
+                                            <p class="text-muted mb-0"><i class="fa-regular fa-calendar-xmark me-1"></i> ${fechaValida ? 'Vence el:' : 'Vencimiento:'} <strong>${escaparHTML(vencimiento)}</strong></p>
                                         </div>
 
                                         <div class="d-grid gap-3 d-md-flex">
