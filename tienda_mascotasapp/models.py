@@ -37,8 +37,14 @@ class Usuario(AbstractUser):
         related_name='usuario_permissions_set',
         related_query_name='usuario',
     )
+    # Se debe guardar el estado de usuario 
+    def save(self, *args, **kwargs):
+        if self.is_superuser or self.is_staff:
+            self.roles = 'admin'
+        super().save(*args, **kwargs)
+
 class Cliente(models.Model):# Separamos cliente y usuario con una relacion de uno a uno cosa de que un usuario tenga un solo perfil cliente y no muchos por ello no se uso foreinkey
-    usuario = models.ForeignKey(Usuario, on_delete=models.CASCADE, null=True, blank=True)
+    usuario = models.OneToOneField(Usuario, on_delete=models.CASCADE, null=True, blank=True)
     rut = models.CharField(max_length=10, unique=True)
     nombre = models.CharField(max_length=30)
     telefono = models.CharField(max_length=20)
