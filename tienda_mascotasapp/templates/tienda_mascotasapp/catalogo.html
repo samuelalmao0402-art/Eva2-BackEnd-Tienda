@@ -57,7 +57,7 @@
         }
     </style>
 </head>
-<body>
+<body data-detalle-url="{% url 'catalogo_detalle' 0 %}">
     {% csrf_token %}
 
     <!-- Navegación Cliente Temática -->
@@ -159,6 +159,7 @@
 
                 // Generar las tarjetas (cards) dinámicamente con el diseño de tienda de mascotas
                 productos.forEach(prod => {
+                    const detalleUrl = document.body.dataset.detalleUrl.replace(/\/0\/$/, `/${Number(prod.id)}/`);
                     const btnDisabled = prod.stock_disponible <= 0 ? 'disabled' : '';
                     const stockText = prod.stock_disponible > 0 
                         ? `<span class="text-success fw-bold"><i class="fa-solid fa-check-circle me-1"></i>Stock: ${prod.stock_disponible}</span>` 
@@ -182,6 +183,9 @@
                                         <p class="card-text mb-3 fs-6 bg-light bg-opacity-75 p-2 rounded text-center border">${stockText}</p>
                                     </div>
                                     
+                                    <a href="${detalleUrl}" class="btn btn-outline-secondary w-100 fw-bold py-2 mb-2">
+                                        <i class="fa-solid fa-eye me-2"></i> Ver detalle
+                                    </a>
                                     <button class="btn btn-pet w-100 fw-bold shadow-sm py-2" onclick="agregarAlCarrito(${prod.id}, ${prod.stock_disponible})" ${btnDisabled}>
                                         <i class="fa-solid fa-cart-plus me-2"></i> Agregar
                                     </button>
