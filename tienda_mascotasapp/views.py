@@ -5,8 +5,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework import status, permissions
 from rest_framework.permissions import AllowAny, IsAuthenticated
-#from rest_framework.authentication import TokenAuthentication
-#from rest_framework.authentication import authenticate
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework.authentication import BaseAuthentication, SessionAuthentication
@@ -60,10 +58,6 @@ def catalogo_view(request):
 @sesion_requerida
 def catalogo_detalle_view(request, id):
     return render(request, 'tienda_mascotasapp/catalogo_detalle.html', {'producto_id': id})
-
-@sesion_requerida
-def carrito_view(request):
-    return render(request, 'tienda_mascotasapp/carrito.html')
 
 @sesion_requerida
 def carrito_view(request):
@@ -268,7 +262,7 @@ class ProductosApiView(APIView):
     
     # GET PARA MOSTRAR TODOS LOS PRODUCTOS CON ALL
     def get(self,request):
-        productos = Producto.objects.all().order_by('-nombre_producto')
+        productos = Producto.objects.all().order_by('id')
         productos_datos = []
 
         for producto in productos:
@@ -365,23 +359,28 @@ class ProductosApiView(APIView):
                 'error': 'El stock no puede ser negativo y el stock mínimo debe ser al menos 1.'
             }, status=status.HTTP_400_BAD_REQUEST)
 
+        if isinstance(estado, str):
+            estado = estado.strip().lower() == 'true'
+        else:
+            estado = bool(estado)
+        with transaction.atomic():
         # 5. Crear el Producto
-        producto = Producto.objects.create(
-            nombre_producto=nombre_producto,
-            marca=marca,
-            categoria=categoria,
-            precio_costo=precio_costo,
-            precio_venta=precio_venta,
-            fecha_venc=fecha_venc if fecha_venc else None,
-            estado=bool(estado)
-        )
+            producto = Producto.objects.create(
+                nombre_producto=nombre_producto,
+                marca=marca,
+                categoria=categoria,
+                precio_costo=precio_costo,
+                precio_venta=precio_venta,
+                fecha_venc=fecha_venc if fecha_venc else None,
+                estado=estado
+            )
 
-        # 6. Crear el registro en Stock
-        Stock.objects.create(
-            producto=producto,
-            stock=stock,
-            stock_min=stock_min,
-        )
+            # 6. Crear el registro en Stock
+            Stock.objects.create(
+                producto=producto,
+                stock=stock,
+                stock_min=stock_min,
+            )
 
         return Response({
             'mensaje': 'Producto y stock creados correctamente.',
@@ -439,7 +438,7 @@ class ProductoDetalleApiView(APIView):
                 'error': 'Los precios deben ser valores numéricos válidos'
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        if precio_costo < 0 or precio_venta < 0:
+        if precio_costo <= 0 or precio_venta <= 0:
             return Response({
                 'error': 'los precios de venta y costo no pueden ser menores a 0 en el registro'
             }, status=status.HTTP_400_BAD_REQUEST)
@@ -585,7 +584,7 @@ class StockApiView(APIView):
     permission_classes = [EsAdministrador] 
 
     def get(self,request):
-        stocks = Stock.objects.all().order_by('-producto_id')
+        stocks = Stock.objects.all().order_by('producto_id')
         stock_datos = []
 
         for stock in stocks:
@@ -642,25 +641,25 @@ class StockDetalleApiView(APIView):
             return Response({
                 'error': 'Stock no puede ser menor a cero y stock mínimo debe ser 1 o más'
             }, status=status.HTTP_400_BAD_REQUEST)
-
+        with transaction.atomic():
         # 1. Guardamos en la tabla Stock
-        stock1.stock = stock_val
-        stock1.stock_min = stock_min_val
-        stock1.save()
+            stock1.stock = stock_val
+            stock1.stock_min = stock_min_val
+            stock1.save()
 
-        # 2. EL TRUCO: Sincronizamos también la tabla Producto para que la pantalla principal se actualice
-        try:
-            producto_relacionado = stock1.producto
-            # Actualizamos ambos posibles nombres de campo por seguridad
-            if hasattr(producto_relacionado, 'stock_disponible'):
-                producto_relacionado.stock_disponible = stock_val
-            if hasattr(producto_relacionado, 'stock'):
-                producto_relacionado.stock = stock_val
-            producto_relacionado.save()
-        except Exception:
-            return Response({
-                'error': 'Fallo en la sincronización con producto'
-            }, status=status.HTTP_400_BAD_REQUEST)# Esto fue lo que se agrego un error para validar y mencionar que fallo en la sincronizacion en ves de dejarlo vacio.
+            # 2. EL TRUCO: Sincronizamos también la tabla Producto para que la pantalla principal se actualice
+            try:
+                producto_relacionado = stock1.producto
+                # Actualizamos ambos posibles nombres de campo por seguridad
+                if hasattr(producto_relacionado, 'stock_disponible'):
+                    producto_relacionado.stock_disponible = stock_val
+                if hasattr(producto_relacionado, 'stock'):
+                    producto_relacionado.stock = stock_val
+                producto_relacionado.save()
+            except Exception:
+                return Response({
+                    'error': 'Fallo en la sincronización con producto'
+                }, status=status.HTTP_400_BAD_REQUEST)# Esto fue lo que se agrego un error para validar y mencionar que fallo en la sincronizacion en ves de dejarlo vacio.
 
         return Response({
             'id': stock1.id,
@@ -743,12 +742,12 @@ class RegistroApiView(APIView):
     permission_classes = [AllowAny]
     def post(self, request):
 
-        email = request.data.get('email')
+        email = str(request.data.get('email') or '').strip().lower()
         password_plana = request.data.get('password')
-        rut = request.data.get('rut')
-        nombre = request.data.get('nombre')
-        telefono = request.data.get('telefono')
-        direccion = request.data.get('direccion')
+        rut = str(request.data.get('rut') or '').strip()
+        nombre = str(request.data.get('nombre') or '').strip()
+        telefono = str(request.data.get('telefono') or '').strip()
+        direccion = str(request.data.get('direccion') or '').strip()
 
         if not email or not password_plana or not rut or not nombre or not telefono or not direccion:
             return Response({
@@ -758,7 +757,7 @@ class RegistroApiView(APIView):
         # Validamos que al rut no se le puedan ingresar letras ni al inicio o al medio solo se admite la (K) al final por identificador
         # Ademas tampoco se pueden agregar comillas, espacios, o digitos como +  o ?. 
         rut_limpio = str(rut or '').strip()
-        if not re.match(r'^(?=.{8,10}$)[0-9.]+-?[0-9kK]$', rut_limpio):
+        if not re.match(r'^[0-9]{7,8}-[0-9kK]$', rut_limpio):
             return Response(
                 {'error': 'RUT o ID de Cliente Invalido, No agregues letras y verifica los espacios.'},
                 status=status.HTTP_400_BAD_REQUEST,)
@@ -792,7 +791,7 @@ class RegistroApiView(APIView):
                 'error': 'Teléfono inválido: no se permiten letras ni símbolos extra. Usa formato 9XXXXXXXX o +569XXXXXXXX.'
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        if Cliente.objects.filter(rut__iexact=rut).exists():
+        if Cliente.objects.filter(rut__iexact=rut_limpio).exists():
             return Response({
                 'error': 'Ese rut ya existe en el sistema'
             },status=status.HTTP_400_BAD_REQUEST)
