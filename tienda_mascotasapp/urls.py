@@ -1,6 +1,5 @@
 from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
-from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from . import views
 
 urlpatterns = [
@@ -78,8 +77,4 @@ urlpatterns = [
 
     # Finalización de compra
     path('api/finalizarcompra/<int:venta_id>/', views.FinalizarCompraApiView.as_view(), name='api_finalizar_compra'),
-
-    #Funciones para swagger
-    path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
-    path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
 ]
